@@ -1,20 +1,23 @@
 {
   "name": "antigravity-mobile",
-  "version": "2.0.0",
+  "version": "1.8.0",
   "type": "module",
-  "description": "Mobile dashboard for Antigravity IDE - live chat view and remote control",
-  "author": "AvenalJ",
+  "description": "Antigravity 手机伴侣 — 原生 Android 客户端、零黑窗 Windows 托盘引擎、多屏远程桌面与 Antigrative 全景用量大屏",
+  "author": "hhsbjbsj",
   "license": "MIT",
+  "homepage": "https://github.com/hhsbjbsj/AntigravityMobile",
   "repository": {
     "type": "git",
-    "url": "https://github.com/AvenalJ/AntigravityMobile.git"
+    "url": "https://github.com/hhsbjbsj/AntigravityMobile.git"
   },
   "keywords": [
     "antigravity",
-    "mobile",
+    "antigravity-mobile",
+    "android",
+    "remote-desktop",
     "dashboard",
-    "vscode",
-    "ide"
+    "tailscale",
+    "chinese"
   ],
   "main": "src/http-server.mjs",
   "scripts": {

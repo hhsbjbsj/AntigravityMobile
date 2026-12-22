@@ -3,6 +3,9 @@ name: Build & Release Antigravity Mobile
 on:
   push:
     branches: [ "**" ]
+    paths-ignore:
+      - "**/*.md"
+      - "screenshots/**"
   workflow_dispatch:
 
 permissions:

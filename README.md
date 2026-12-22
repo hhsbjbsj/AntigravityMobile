@@ -1,12 +1,31 @@
-# Antigravity 移动版（中文适配版）
+<div align="center">
 
-面向 [Google Antigravity](https://antigravity.google)（已适配最新 **v2.42+ App / IDE** 及 **Gemini 4 Neon / Carbon / Hydrogen / Helium / Orchestrator / Claude 5.5** 系列模型）的移动端控制面板、原生 Android 客户端与全桌面远程控制工具。随时通过手机查看对话、驱动智能体、浏览代码、管理 Git、查看配额并远程操作桌面。
+# 🚀 Antigravity 手机伴侣（AntigravityMobile）
 
-> 基于 [AvenalJ/AntigravityMobile](https://github.com/AvenalJ/AntigravityMobile) 与原生 Android / Rust 桌面助手分支持续增强，已完成最新 Antigravity 兼容性升级、多项核心缺陷修复与全端简体中文汉化。
+**专为最新 Google Antigravity（v2.42+）打造的全栈中文移动端控制中心**
 
-## 🚀 直接下载与一行安装（推荐，免编译开箱即用）
+原生 Android 客户端 · 零黑窗 Windows 托盘引擎 · Rust 多屏远程桌面 · Antigrative 全景用量大屏
 
-**Windows 电脑端一行自动安装（自动下载最新版便携包 + 依赖 + 桌面托盘快捷方式 + 弹出高清扫码页）：**
+[![最新版本](https://img.shields.io/github/v/release/hhsbjbsj/AntigravityMobile?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2563eb&style=flat-square)](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest)
+[![下载量](https://img.shields.io/github/downloads/hhsbjbsj/AntigravityMobile/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD&color=16a34a&style=flat-square)](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest)
+[![平台支持](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%20%2B%20Android%2010%2B-6366f1?style=flat-square)](#-30-%E7%A7%92%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B)
+[![开源协议](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-f59e0b?style=flat-square)](LICENSE)
+
+[📥 下载最新版（Windows + Android）](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) · [⚡ 一行安装命令](#-30-秒快速上手) · [✨ 核心特性](#-核心特性全景) · [🏗️ 系统架构](#️-系统架构) · [❓ 常见问题](#-常见问题排查)
+
+</div>
+
+---
+
+> **项目定位与安全承诺**：本项目由 `hhsbjbsj` 面向最新 **Antigravity v2.42+ App / IDE**（全面兼容 Gemini Neon / Carbon / Hydrogen / Helium / Orchestrator 与 Claude 5.5 系列模型）持续深度重构与独立维护。**坚持单账号、零风控原则**——绝不读取/提取 Google 账号凭证、不提供多账号切号池，所有通信均在你的局域网或 Tailscale 私有加密网络内直连完成。
+
+---
+
+## ⚡ 30 秒快速上手
+
+### 第一步：电脑端一键部署（Windows 10 / 11）
+
+无需配置 Git、Rust 或手动编译。打开 Windows PowerShell，粘贴下面任意一行命令即可自动完成：**下载最新便携包（含预编译多屏引擎）→ 自动装依赖 → 桌面生成托盘快捷方式 → 自动启动并弹出高清扫码页**：
 
 ```powershell
 # 国内镜像加速（推荐）
@@ -16,178 +35,139 @@ irm https://ghfast.top/https://raw.githubusercontent.com/hhsbjbsj/AntigravityMob
 irm https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install.ps1 | iex
 ```
 
-或者前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 手动下载两个文件：
+> **手动下载方式**：也可直接前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载 `AntigravityMobile-v*-Windows.zip` 解压后运行：
+> - **`start-tray.bat`**（推荐）：零黑窗静默驻留右下角系统托盘，右键即可弹出扫码页、一键复制地址、开启开机自启或重启服务。
+> - **`start.bat`**：控制台日志模式，直接打印本机局域网 IP、Tailscale IP 与兼容中文 CMD 的清晰二维码。
 
-1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（内置预编译 `desktop-helper.exe` 双屏助手）→ 解压后双击 **`start-tray.bat`**（右下角系统托盘无黑框运行，支持开机自启）或 **`start.bat`**（控制台模式）。
-2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 同 Wi-Fi 下直接点 **「搜局域网电脑」** 一键连接，或点击 **「扫码一键连接」** / **「粘贴链接」**（以后新版本可在手机「设置 → 检查更新」直接应用内升级）。
+### 第二步：手机端安装与秒连（Android 10+）
 
-<p align="center">
-  <img src="screenshots/screenshot.png" width="620" alt="管理后台界面" style="border:1px solid #30363d;border-radius:8px;" />
-</p>
+1. 前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载并安装 `AntigravityMobile-v*-Android.apk`。
+2. 打开 App，任选一种连接方式（**零手动输 IP**）：
+   - **📡 搜局域网电脑（推荐）**：手机与电脑在同一 Wi-Fi 下，点击自动扫描 UDP 广播秒连。
+   - **📷 扫码一键连接**：竖屏离线扫码（无需谷歌框架），扫描电脑托盘页或终端二维码自动并行探测 Tailscale 与局域网地址。
+   - **🔗 粘贴链接 / 多主机保存**：复制电脑连接链接直接粘贴，或自动记住家中/公司多台主机，顶部标题栏一键切换。
+3. **后续升级**：无需再手动找安装包，在手机端 **「设置 → 检查更新」** 即可自动检测 GitHub 最新 Release（支持国内镜像自动回退）并应用内直接安装。
 
-## 核心功能
+---
 
-- **📱 原生 Android 客户端**（[`android/`](android/)）— 基于 Kotlin + Jetpack Compose（Material 3，Android 12+ 支持 Material You 动态壁纸取色），通过局域网或 **Tailscale** 连接桥接服务：原生结构化实时对话（支持查看产物、回答多选提问与切换历史对话）、文件浏览器与上传/下载、Git 工作区管理（暂存/撤销/提交/分支切换）、模型配额监控、剪贴板双向同步与全桌面远程屏幕操控。详见 [`android/README.md`](android/README.md)。
-- **🖥️ 全桌面远程控制**（[`rust-helper/`](rust-helper/)）— 轻量级 Rust 桌面助手（`desktop-helper.exe`），支持整屏实时推流（JPEG / H.264）及原生键鼠注入（单击、双击、按住拖拽、三指滚动、粘滞修饰键），并内置 Node 桥接服务进程守护，双击即可拉起整套服务。
-- **🧙 交互式初始化向导**（`/setup`）— 带实时状态检测的 6 步向导：自动或手动配置 Antigravity 路径、启用 CDP 启动、一键编译并启动桌面助手（实时流式构建日志）、Tailscale 组网指引与手机配对检测。
-- **🔄 远程账号切换**（`/switch`）— 支持从手机远程在「默认账号」与「小号（`Antigravity_Account2`）」之间一键重启切换，自动附带 CDP 调试端口并重置连接缓存。
-- **🔐 设备配对与安全认证** — 手机输入 6 位配对码即可获取长期设备令牌，所有键鼠输入与敏感操作均受配对保护；可选叠加 4–6 位 PIN 码（含 IP 速率限制：5 次失败锁定 15 分钟），管理后台 `/admin` 默认仅限本机访问。
-- **🌐 移动端网页版 & 精简版** — 浏览器直连无需装 App，支持完整模式（`/`）与低带宽精简模式（`/minimal`），具备实时对话流、语法高亮代码预览/编辑、配额监测、快捷指令与任务队列。
-- **⚙️ 管理后台**（`/admin`，仅本机可访问）：
-  - 自动同意命令弹窗（已完整修复并适配 Antigravity 2.x 结构化对话流，支持中英文按钮）
-  - 动态合并最新模型列表（优先读取实时配额接口 + 兼容 Gemini Neon / Carbon / Helium / Hydrogen / Orchestrator / Claude 5.5）
-  - 快捷指令管理、移动端主题与界面定制、多窗口 CDP 切换、活动日志
-  - 可选 Cloudflare 临时公网隧道（推荐优先使用 Tailscale）
-  - 可选 Telegram 机器人推送通知（默认关闭，开启后支持完成/需要输入/报错/低配额提醒与内联审批按钮）
+## ✨ 核心特性全景
 
-## 快速开始
+### 💬 原生结构化对话 & 会话内 Diff 抽屉
+- **完整历史聊天记录**：彻底修复旧版翻看历史对话空白或切换丢失问题，原生流畅渲染完整对话流、折叠思考过程、Markdown 代码块与产物（Artifact）全屏预览。
+- **行内交互与审批**：直接在手机上点击多选交互按钮、同意/拒绝工具调用、切换历史对话、新建会话、切换目标窗口（`2.0 | IDE`）与模型。
+- **会话内工作区 Diff 抽屉**：聊天界面顶部集成实时变更徽章，无需切去 Git 页面即可滑出改动文件列表并查看红绿增删 Diff。
 
-**环境要求：** Node.js 18+、已安装 Antigravity。可选：Rust 工具链（编译桌面助手）、[Tailscale](https://tailscale.com)（推荐用于手机远程连接）、`cloudflared`（如需公网临时隧道）。
+### 📊 Antigrative 全景用量与数据大屏
+- **实时配额监控与耗尽预测**：采用三层自动回退读取（官方 CLI → CDP 面板解析 → 语言服务），精准展示 Gemini / Claude 5 小时与每周剩余额度、重置倒计时与消耗速率预测。
+- **深度统计分析仪表盘**：直接读取本地历史转录数据，手机端原生 Canvas 呈现：
+  - 实时指标条：**TPS 生成速度**、**缓存命中率**、**当前上下文窗口占用**
+  - **12 周（84 天）活跃热力图**（GitHub 贡献图风格）
+  - **14 天 Token 消耗冰山图**（输入 / 缓存 / 输出分层可视化）
+  - **24 小时编码作息分布图**
+  - **各模型统一费用拆解与明细排行**
 
-**平台支持：** 主要在 **Windows 11** 下开发与测试。桌面助手（屏幕推流 + 键鼠控制）、远程切换账号和配额查询目前仅支持 Windows；网页仪表盘、对话、文件与 Git 功能跨平台可用。
+### 🧩 4×2 手机桌面额度与状态小组件
+- 长按手机桌面添加 **Antigravity 额度看板（4×2）** 小组件，无需打开 App 即可实时掌握电脑在线状态、智能体空闲/运行/等待输入状态以及 Gemini / Claude 剩余额度，支持点击刷新或一键直达对话。
 
-```bash
-git clone https://github.com/hhsbjbsj/AntigravityMobile.git
-cd AntigravityMobile
-npm install
-node src/http-server.mjs
+### 🔔 实时可交互通知 & Android 16 实况胶囊
+- **通知栏直接处理任务**：当智能体需要你选择方案或等待补充指令时，推送可交互系统通知——可直接在通知栏**点选预设选项**，或像微信一样通过 **快捷回复** 直接输入文字发回电脑。
+- **后台保活与实况胶囊**：内置可选前台保活服务防止系统杀后台；在 Android 16（API 36+）上自动适配系统级 **Live Updates 实况胶囊** 进度展示。
+
+### 🖥️ Rust 多屏全屏远程桌面 & 真实拖拽操控
+- **多显示器动态切换**：Rust 引擎基于 DXGI 枚举与 Win32 显示器几何映射，支持双屏/多屏一键切换（如 `屏1·主 | 屏2`），自动适配不同分辨率与副屏坐标偏移。
+- **横屏沉浸全屏与折叠 HUD**：支持一键进入横屏全屏操控模式，工具栏可随时收起，视野无遮挡。
+- **原生 Win32 真实拖拽**：采用底层 `SendInput` + `MOUSEEVENTF_VIRTUALDESK` 虚拟桌面绝对坐标，结合低延迟 WebSocket 有序指令通道，支持触控/鼠标双模式下的**长按拖拽窗口（带震动反馈）**、**双击拖拽**与**一键拖拽锁定按钮**，辅以双指缩放、三指滚动与粘滞修饰键（`Ctrl / Alt / Shift / Win / Tab / Esc`）。
+- **绝不强杀运行中的 Antigravity**：启动助手时自动复用已在运行的 Antigravity 实例，绝不意外关闭你正在进行的任务。
+
+### 📂 工作区文件管理、Git 助手与多主机切换
+- **多主机无缝切换**：自动保存连接过的每一台电脑（如家里台式机、公司主力机、笔记本），轻点顶部工作区标题即可随时切换主机与工作区目录。
+- **文件浏览与互传**：目录树浏览、代码语法高亮预览、多选打包 ZIP 下载到手机、从手机上传本地文件或图片到电脑工作区。
+- **安全 Git 工作台**：查看分支状态、已暂存/未暂存/未跟踪文件、彩色 Diff 预览、暂存/取消暂存/丢弃/本地提交与分支切换（出于安全考量，故意不开放远程 `push`）。
+- **剪贴板双向同步 & 网页版备用**：支持手机与电脑剪贴板一键同步；同时保留移动端网页版（`/`）与本机管理后台（`/admin`），浏览器也可随时直连。
+
+---
+
+## 🏗️ 系统架构
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│  你的 Windows 电脑（托盘无黑窗模式 / 控制台模式）                           │
+│                                                                         │
+│  Antigravity (v2.42+) ◄── CDP (9333) ──► Node 桥接服务 (:5000 / UDP 5001) │
+│   · 完整对话流 / 审批                       │   ▲                        │
+│   · 实时配额 / 本地转录统计                  │   │ 本机 WS (:47632)       │
+│                                            │   ▼                        │
+│                                            │ desktop-helper.exe (Rust)  │
+│                                            │  · DXGI 多屏实时推流         │
+│                                            │  · Win32 SendInput 真实拖拽  │
+└────────────────────────────────────────────┼────────────────────────────┘
+                               局域网 UDP 自动发现 / 扫码 / Tailscale 私有加密网
+                                             │
+                            📱 原生 Android 客户端（Kotlin + Compose M3）
+                              · 对话 + Diff 抽屉 · Antigrative 用量大屏
+                              · 多屏全屏远程桌面 · 4×2 桌面小组件 · 实时互动通知
 ```
 
-也可以直接双击项目根目录的 **`start.bat`**（会自动启动带 CDP 调试端口的 Antigravity 并拉起后端服务，同时打印本机局域网 IP 和 Tailscale IP）。
+### 核心模块一览
 
-服务启动后，在电脑浏览器打开 **`http://localhost:5000/setup`**，按向导步骤即可完成全部配置。
-
-日常使用（编译过桌面助手后）：直接双击 `rust-helper/target/release/desktop-helper.exe`，它会自动同时拉起桌面采集服务和 Node 桥接服务。
-
-- 管理后台：`http://localhost:5000/admin`
-- 初始化向导：`http://localhost:5000/setup`
-- 远程切换账号：`http://localhost:5000/switch`
-- 手机访问（局域网 / Tailscale）：`http://<电脑IP>:5000`
-
-桥接服务默认在单个端口 **`5000`** 上同时提供 HTTP 和 WebSocket 服务（可在 `data/config.json` → `server.port` 修改）。CDP 默认端口为 **`9333`**。
-
-## 系统架构
-
-```
-┌────────────────────────────────────────────────────────────────┐
-│  你的电脑（Windows）                                             │
-│                                                                 │
-│  Antigravity ◄── CDP (9333) ──► Node 桥接 (:5000) ◄── WS ──►    │
-│   (2.x App / IDE)                  │            desktop-helper  │
-│                                    │             (采集 + 键鼠)   │
-│                       HTTP + WebSocket（单端口）                 │
-│                                    │                            │
-└────────────────────────────────────┼────────────────────────────┘
-                             局域网 / Tailscale
-                                     │
-                           手机 📱（Android App / 浏览器）
-```
-
-| 组件 | 说明 |
+| 模块 | 说明 |
 |------|------|
-| `src/http-server.mjs` | Express 服务、REST API、WebSocket 桥接、向导接口与远程切号接口 |
-| `src/antigravity-dom.mjs` | Antigravity 2.x / IDE 界面 DOM 抓取与结构化对话解析（支持中英文） |
-| `src/chat-stream.mjs` | 基于 CDP 的对话轮询、2.x/1.x 自动同意与通知触发 |
-| `src/cdp-client.mjs` | Chrome DevTools Protocol 客户端（模型/模式读写、输入注入、截图） |
-| `src/helper-bridge.mjs` | 与 Rust 桌面助手的本机连接（接收视频帧、下发键鼠指令） |
-| `src/pairing-service.mjs` | 设备配对管理（持久化配对码与每设备独立令牌） |
-| `src/git-service.mjs` | Git 工作区状态、差异、暂存、提交与分支接口（出于安全不提供 push） |
-| `src/supervisor-service.mjs` | AI 监督者 — 基于本地 Ollama 的自动巡检、异常恢复与任务队列 |
-| `src/telegram-bot.mjs` | 可选 Telegram 提醒与内联审批机器人（默认关闭） |
-| `src/tunnel.mjs` | Cloudflare Quick Tunnel 临时公网隧道管理 |
-| `src/config.mjs` | JSON 持久化配置存储（`data/config.json`） |
-| `src/quota-service.mjs` | Antigravity 语言服务器实时配额轮询（Windows） |
-| `src/launcher.mjs` | 一键启动编排器（服务、CDP 与 Antigravity 进程管理） |
-| `rust-helper/` | `desktop-helper` — 桌面采集（scrap）、键鼠注入（enigo）、H.264 与守护进程 |
-| `android/` | 原生 Android 客户端（Kotlin + Jetpack Compose + Material You） |
+| `android/` | 原生 Android 客户端（Kotlin 2.0 + Jetpack Compose Material 3 / Material You 动态取色），详见 [android/README.md](android/README.md) |
+| `rust-helper/` | 轻量级 Rust 桌面引擎（`desktop-helper.exe`）：DXGI 多屏采集、JPEG / H.264 编码、Win32 `SendInput` 跨屏键鼠注入与进程守护，详见 [rust-helper/README.md](rust-helper/README.md) |
+| `src/http-server.mjs` | Express + WebSocket 单端口服务（`:5000`）、UDP `:5001` 局域网发现广播、低延迟鼠键中继与高清配对页 `/connect` |
+| `src/dashboard-analytics.mjs` | Antigrative 本地转录解析引擎（TPS、缓存命中率、12 周热力图、14 天冰山图、24h 作息、模型费用拆解） |
+| `src/antigravity-dom.mjs` & `src/cdp-client.mjs` | Antigravity v2.42+ 结构化对话解析、完整历史同步、三层自动回退配额读取 |
+| `src/pairing-service.mjs` & `src/git-service.mjs` | 设备配对鉴权、PIN 安全保护与本地 Git 工作区管理 |
+| `scripts/tray-launcher.ps1` & `scripts/install.ps1` | Windows 零黑窗系统托盘启动器与 PowerShell 一行自动安装部署脚本 |
 
-## 常用配置
+---
 
-### 服务端口
+## 📈 演进里程碑
 
-默认端口为 `5000`，可在首次运行生成的 `data/config.json` 中修改 `server.port`。
+- **`v1.8.0`**：Windows 零黑窗系统托盘模式 + PowerShell 一行安装脚本 + Android 应用内自动更新 + 多主机一键切换 + 会话内 Diff 抽屉 + 4×2 手机桌面额度小组件。
+- **`v1.7.0`**：局域网 UDP `:5001` 零配置自动发现 + 纯 ASCII 终端二维码（彻底修复中文 CMD 错位）+ 紧凑短链扫码与链接粘贴连接。
+- **`v1.6.0`**：全套 Antigrative 用量与消耗大屏（热力图 / 冰山图 / 24h 作息 / 费用拆解 / TPS）+ 可交互选项与快捷回复通知 + 后台保活 + Android 16 实况胶囊。
+- **`v1.5.x`**：内置离线竖屏扫码连接 + Tailscale / 局域网并行高速探测 + 一键便携包与 CI 自动发布 Release。
+- **`v1.4.0`**：原生 Win32 `SendInput` + `MOUSEEVENTF_VIRTUALDESK` 虚拟桌面键鼠引擎 + WebSocket 实时有序转发 + 触控/鼠标双模式长按真实拖拽窗口。
+- **`v1.3.0`**：多显示器 DXGI 采集与动态切屏 + 横屏沉浸全屏操控 + 修复 Antigravity v2.42+ 额度读取与完整历史聊天记录 + 全端简体中文汉化。
 
-### PIN 码认证
+---
 
-可在设备配对基础上叠加 4–6 位数字 PIN 码：
+## 🛠️ 本地开发与自行编译
 
-```bash
-MOBILE_PIN=1234 node src/http-server.mjs
-```
+> 普通用户直接用上方的「一行安装命令」或下载 Releases 预编译包即可，无需自行编译。
 
-在管理后台「服务」页面可查看认证状态或点击 **清除 PIN** 关闭认证。
+- **环境要求**：Node.js 18+；如需修改桌面引擎需要 Rust（`x86_64-pc-windows-gnu`）；如需修改 Android App 需要 JDK 17+ 与 Android SDK 36。
+- **启动桥接服务**：
+  ```bash
+  git clone https://github.com/hhsbjbsj/AntigravityMobile.git
+  cd AntigravityMobile
+  npm install
+  node src/http-server.mjs
+  ```
+- **GitHub Actions 自动构建**：推送代码后，[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) 会并行编译 Android APK 与 Windows 便携压缩包（内置最新 `desktop-helper.exe`），并自动发布到 GitHub Releases。
 
-### 远程访问 — Tailscale（推荐）
+---
 
-在电脑和手机上均安装 [Tailscale](https://tailscale.com/download) 并登录同一账号，手机访问 `http://<电脑Tailscale-IP>:5000` 即可实现端到端加密的异地访问，无需公网暴露端口。
-
-### 远程访问 — Cloudflare 隧道（可选）
-
-1. 在电脑安装 `cloudflared`
-2. 先在管理后台启用 PIN 认证
-3. 进入管理后台 → **远程访问** → 点击 **启动隧道**，生成随机 `*.trycloudflare.com` 地址与二维码
-
-### Telegram 机器人（可选，默认关闭）
-
-1. 通过 [@BotFather](https://t.me/BotFather) 创建机器人获取 Token，通过 [@userinfobot](https://t.me/userinfobot) 获取你的 Chat ID
-2. 进入管理后台 → **Telegram** → 填入并保存连接
-3. 按需开启完成提醒、等待输入、错误、低配额等开关
-
-### CDP 调试端口
-
-通过初始化向导、`start.bat` 或 `scripts/start-antigravity-2.0-debug.bat` 启动时会自动附加 `--remote-debugging-port=9333`。也可手动启动：
-
-```bash
-Antigravity.exe --remote-debugging-port=9333
-```
-
-桥接服务也会自动扫描 Antigravity 数据目录下的 `DevToolsActivePort` 文件，无需固定死端口即可自动发现运行中的实例。
-
-## 目录结构
-
-```
-├── android/                    # 原生 Android 客户端（Compose / Material You）
-├── rust-helper/                # desktop-helper：桌面采集 + 键鼠注入 + 守护进程
-├── public/
-│   ├── index.html              # 移动端完整网页面板
-│   ├── minimal.html            # 移动端精简版（仅对话）
-│   ├── admin.html              # 管理后台
-│   ├── setup.html              # 交互式初始化向导
-│   └── css/, js/               # 前端样式与逻辑
-├── src/                        # Node 桥接服务源码
-├── scripts/
-│   ├── start-bridge.bat        # 仅启动桥接服务（供桌面助手守护调用）
-│   └── start-antigravity-2.0-debug.bat   # 带 CDP 启动 Antigravity 2.0
-├── start.bat                   # Windows 一键启动脚本
-├── data/                       # 运行时配置与会话数据（已加入 gitignore）
-└── screenshots/                # 界面预览截图
-```
-
-## 常见问题排查
+## ❓ 常见问题排查
 
 | 问题 | 解决方法 |
 |------|----------|
-| CDP 未连接 | 通过 `/setup` 向导、`start.bat` 或手动附加 `--remote-debugging-port=9333` 启动 Antigravity |
-| 手机无法访问 | 检查手机与电脑是否在同一 Wi-Fi 或 Tailscale 均已登录；确认访问端口为 `5000`；检查 Windows 防火墙 |
-| 屏幕标签黑屏 / 无法操控 | 确认 `desktop-helper.exe` 正在运行且 Antigravity 窗口未最小化 |
-| 手机点击无反应 / 403 | 需先完成设备配对：在 App「设置」输入电脑控制台或 `/setup` 显示的 6 位配对码 |
-| 自动同意未生效 | 确认管理后台顶部 CDP 状态为绿色已连接，并在「概览」打开自动同意开关 |
-| 配额不显示 | 桥接服务采用三层自动回退：① 优先调用官方 `agy usage --json`（静默无打扰，Windows 可在 PowerShell 运行 `irm https://antigravity.google/cli/install.ps1 \| iex` 一键安装）；② 未装 CLI 时通过 CDP 自动读取 Antigravity 窗口里的「模型与用量」面板（请确保窗口未最小化）；③ 兼容旧版语言服务。 |
-| 忘记 PIN 码 | 在管理后台 → **服务** 页面点击 **清除 PIN** |
-| Telegram 无通知 | 默认关闭，请检查 Token / Chat ID 是否正确，点击「发送测试消息」验证 |
-| 隧道无法启动 | 请确认已安装 `cloudflared` 且已启用 PIN 码认证 |
+| **电脑端启动后看不到窗口？** | 若启动的是「托盘版」，程序会静默驻留在屏幕右下角系统托盘（`^` 折叠图标内），右键图标即可打开扫码页、复制地址或查看状态。 |
+| **手机搜不到局域网电脑** | 确认手机和电脑在同一局域网且 Windows 防火墙放行了端口 `5000`（TCP）与 `5001`（UDP）；若在不同网络，推荐两边安装 [Tailscale](https://tailscale.com/download) 并扫码/填 Tailscale IP 连接。 |
+| **远程桌面黑屏或看不到副屏** | 确认电脑端 `desktop-helper.exe` 正常运行；点击屏幕顶部工具栏 `屏1·主 / 屏2` 可随时切换显示器。 |
+| **无法拖拽窗口** | 在屏幕页面长按窗口标题栏约 0.3 秒感受到震动反馈后拖动，或直接点一下工具栏的「拖拽锁定（手掌图标）」即可单指随意拖拽。 |
+| **配额不显示** | 确认 Antigravity 以调试端口运行（通过本工具启动会自动附加 `--remote-debugging-port=9333`）且窗口未最小化；安装官方 `agy` CLI 后可实现完全静默实时读取。 |
+| **切到后台收不到通知** | 在手机端「设置」开启「后台保活服务」，并在手机系统设置中关闭本 App 的电池优化（允许后台高耗电/自启动）。 |
 
-如需查看完整调试日志，可直接运行：
+---
 
-```bash
-node src/http-server.mjs
-```
+## 📜 开源协议与致谢
 
-## 开源协议与致谢
+本项目采用 **MIT License** 开源，详见 [LICENSE](LICENSE)。
 
-MIT License — 详见 [LICENSE](LICENSE)。
-
-- 原始项目：[AvenalJ/AntigravityMobile](https://github.com/AvenalJ/AntigravityMobile)
-- 原生 Android 客户端与 Rust 桌面助手：XyourP Websolution UG (haftungsbeschränkt)
-- 桌面采集与输入控制基于 MIT 协议的 [`scrap`](https://crates.io/crates/scrap) 与 [`enigo`](https://crates.io/crates/enigo)
-- 配额监控灵感来自 [Antigravity Cockpit](https://marketplace.visualstudio.com/items?itemName=jlcodes.antigravity-cockpit)
+感谢以下优秀的开源项目与社区灵感：
+- 早期代码基础源自 [AvenalJ/AntigravityMobile](https://github.com/AvenalJ/AntigravityMobile) 及其 Android / Rust 桌面助手分支
+- 用量统计与可视化分析大屏灵感参考 [ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)
+- 局域网发现、托盘体验与多主机交互思路参考 [GHSaiMo/antigravity-mobile](https://github.com/GHSaiMo/antigravity-mobile)
+- 桌面采集底层使用开源库 [`scrap`](https://crates.io/crates/scrap) 与 [`openh264`](https://crates.io/crates/openh264)
