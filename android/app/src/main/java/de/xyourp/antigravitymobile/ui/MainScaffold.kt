@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -211,7 +212,10 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
             }
         },
     ) { padding ->
-        Box(if (isImmersiveScreen) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            if (isImmersiveScreen) Modifier.fillMaxSize()
+            else Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+        ) {
             when (tab) {
                 Tab.Chat -> ChatScreen(
                     vm = chatVm,
