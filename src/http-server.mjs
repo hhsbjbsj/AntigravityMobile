@@ -12,8 +12,9 @@
  */
 
 import express from 'express';
-import { networkInterfaces, tmpdir } from 'os';
+import { networkInterfaces, tmpdir, hostname } from 'os';
 import { createServer } from 'http';
+import dgram from 'dgram';
 import { spawn } from 'child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import { join, dirname, extname, basename, resolve } from 'path';
@@ -702,14 +703,15 @@ function buildConnectPayload(mode = 'auto') {
         : mode === 'tailscale'
             ? (tailscaleIP || lanIP || '')
             : (tailscaleIP || lanIP || '');
+    // Compact URI (~55-65 chars -> QR Version 3 29x29 modules = chunky & instant scan!)
     const params = new URLSearchParams();
-    if (primaryHost) params.set('host', primaryHost);
-    if (mode !== 'lan' && tailscaleIP) params.set('ts', tailscaleIP);
-    if (mode !== 'tailscale' && lanIP) params.set('lan', lanIP);
-    params.set('port', String(HTTP_PORT));
-    if (code) params.set('code', code);
+    if (mode !== 'lan' && tailscaleIP) params.set('t', tailscaleIP);
+    if (mode !== 'tailscale' && lanIP) params.set('l', lanIP);
+    if (!params.has('t') && !params.has('l') && primaryHost) params.set('h', primaryHost);
+    if (HTTP_PORT !== 5000) params.set('p', String(HTTP_PORT));
+    if (code) params.set('k', code);
     return {
-        uri: `antigravity://connect?${params.toString()}`,
+        uri: `antigravity://c?${params.toString()}`,
         host: primaryHost,
         lanIP,
         tailscaleIP,
@@ -717,6 +719,74 @@ function buildConnectPayload(mode = 'auto') {
         port: HTTP_PORT,
         code,
     };
+}
+
+/**
+ * Render a true high-contrast BLACK-ON-BRIGHT-WHITE QR code for dark/light terminals
+ * using ANSI 107 (bright white bg) + 30 (black fg) with a solid 2-module white quiet zone.
+ */
+function renderTerminalQr(text) {
+    const qr = QRCode.create(text, { errorCorrectionLevel: 'L' });
+    const size = qr.modules.size;
+    const data = qr.modules.data;
+    const border = 2;
+    const total = size + border * 2;
+    const isDark = (x, y) => {
+        const mx = x - border;
+        const my = y - border;
+        if (mx < 0 || my < 0 || mx >= size || my >= size) return false;
+        return Boolean(data[my * size + mx]);
+    };
+
+    const WHITE_BG_BLACK_FG = '\x1b[30;107m';
+    const RESET = '\x1b[0m';
+    const lines = [];
+    for (let y = 0; y < total; y += 2) {
+        let row = '  ' + WHITE_BG_BLACK_FG;
+        for (let x = 0; x < total; x++) {
+            const top = isDark(x, y);
+            const bot = (y + 1 < total) ? isDark(x, y + 1) : false;
+            if (top && bot) row += '█';
+            else if (top && !bot) row += '▀';
+            else if (!top && bot) row += '▄';
+            else row += ' ';
+        }
+        row += RESET;
+        lines.push(row);
+    }
+    return lines.join('\n');
+}
+
+// UDP LAN Auto-Discovery Responder (port 5001): lets phones find this PC on Wi-Fi in <100ms
+let discoverySocket = null;
+function startLanDiscoveryResponder() {
+    if (discoverySocket) return;
+    try {
+        const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+        sock.on('error', (err) => {
+            console.log(`[LAN Discovery] UDP 5001 unavailable: ${err.message}`);
+            try { sock.close(); } catch { }
+            discoverySocket = null;
+        });
+        sock.on('message', (msg, rinfo) => {
+            if (!msg.toString('utf8').startsWith('ANTIGRAVITY_DISCOVER')) return;
+            const info = buildConnectPayload('auto');
+            const reply = Buffer.from(JSON.stringify({
+                type: 'ANTIGRAVITY_HOST',
+                hostname: hostname(),
+                lanIP: info.lanIP,
+                tailscaleIP: info.tailscaleIP,
+                port: info.port,
+                code: info.code,
+                uri: info.uri,
+            }));
+            sock.send(reply, 0, reply.length, rinfo.port, rinfo.address);
+        });
+        sock.bind(5001, '0.0.0.0', () => {
+            try { sock.setBroadcast(true); } catch { }
+        });
+        discoverySocket = sock;
+    } catch { /* non-fatal */ }
 }
 
 app.get('/api/connect-info', localhostOnly, async (req, res) => {
@@ -783,14 +853,25 @@ app.get('/connect', localhostOnly, async (req, res) => {
       <div class="row"><span class="k">🔌 端口</span><span class="v">${info.port}</span></div>
       <div class="row"><span class="k">🔑 6 位配对码</span><span class="v code">${info.code || '免配对'}</span></div>
     </div>
+    <button id="copyBtn" class="tab active" style="margin-top:16px;width:100%;padding:10px;" onclick="copyUri()">📋 复制配对链接（发到手机直接粘贴连接）</button>
   </div>
   <script>
+    let currentUri = ${JSON.stringify(info.uri)};
     async function setMode(mode, btn) {
-      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tabs .tab').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       const r = await fetch('/api/connect-info?mode=' + mode);
       const d = await r.json();
       if (d.qrDataUrl) document.getElementById('qr').src = d.qrDataUrl;
+      if (d.uri) currentUri = d.uri;
+    }
+    async function copyUri() {
+      try {
+        await navigator.clipboard.writeText(currentUri);
+        const btn = document.getElementById('copyBtn');
+        btn.textContent = '✅ 已复制！到手机端点「粘贴配对链接」即可连接';
+        setTimeout(() => { btn.textContent = '📋 复制配对链接（发到手机直接粘贴连接）'; }, 2500);
+      } catch { prompt('请复制此配对链接：', currentUri); }
     }
   </script>
 </body>
@@ -3197,13 +3278,16 @@ async function startServer() {
 ╚══════════════════════════════════════════════════════════════╝
 `);
         try {
-            const asciiQr = await QRCode.toString(conn.uri, { type: 'terminal', small: true });
-            console.log(asciiQr);
-            console.log(`📌 扫码内容: ${conn.uri}`);
-            console.log(`💡 提示：如终端字体导致二维码变形，直接在电脑浏览器打开 http://localhost:${HTTP_PORT}/connect 扫码。\n`);
+            console.log(renderTerminalQr(conn.uri));
+            console.log(`\n📋 配对链接（发到手机可直接粘贴连接）:`);
+            console.log(`   ${conn.uri}`);
+            console.log(`💡 手机同 Wi-Fi 下可直接点「自动发现局域网电脑」，或浏览器打开 http://localhost:${HTTP_PORT}/connect 扫高清大图。\n`);
         } catch (e) {
             console.log(`💡 请在电脑浏览器打开 http://localhost:${HTTP_PORT}/connect 查看高清二维码。\n`);
         }
+
+        // Start UDP 5001 LAN auto-discovery so phones find this PC with 1 tap on Wi-Fi
+        startLanDiscoveryResponder();
 
         // Start workspace auto-detection
         startWorkspacePolling();

@@ -14,9 +14,10 @@ import de.xyourp.antigravitymobile.ui.AppRoot
 import de.xyourp.antigravitymobile.ui.theme.AntigravityTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** Cross-process nav requests (e.g. a notification asking to open a tab). */
+/** Cross-process nav requests (e.g. a notification asking to open a tab, or a pairing deep link). */
 object NavRequests {
     val requestedTab = MutableStateFlow<String?>(null)
+    val pendingConnectUri = MutableStateFlow<String?>(null)
 }
 
 class MainActivity : ComponentActivity() {
@@ -52,6 +53,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         intent?.getStringExtra(EXTRA_OPEN_TAB)?.let { NavRequests.requestedTab.value = it }
+        val data = intent?.dataString
+        if (!data.isNullOrBlank() && data.startsWith("antigravity://", ignoreCase = true)) {
+            NavRequests.pendingConnectUri.value = data
+        }
     }
 
     companion object {

@@ -14,11 +14,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.font.FontWeight
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import de.xyourp.antigravitymobile.PortraitCaptureActivity
@@ -55,6 +63,7 @@ fun SettingsScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { vm.discoverLanHosts() }
     val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
         vm.connectFromQr(raw, onConnected = onClose)
@@ -81,9 +90,10 @@ fun SettingsScreen(
                     val opts = ScanOptions().apply {
                         setCaptureActivity(PortraitCaptureActivity::class.java)
                         setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        setPrompt("请将竖屏扫码框对准电脑终端或网页上的连接二维码")
+                        setPrompt("对准电脑终端或 http://localhost:5000/connect 上的二维码")
                         setBeepEnabled(false)
                         setOrientationLocked(true)
+                        addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
                     }
                     qrLauncher.launch(opts)
                 },
@@ -92,8 +102,71 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("扫码一键连接（自动填 IP + 端口 + 配对）")
+                Text("扫码一键连接（支持黑底/白底二维码）")
             }
+            Spacer(Modifier.height(10.dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { vm.discoverLanHosts() },
+                    enabled = !state.discovering,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (state.discovering) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("搜索中…")
+                    } else {
+                        Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("搜局域网电脑")
+                    }
+                }
+                OutlinedButton(
+                    onClick = { vm.connectFromClipboard(ctx, onConnected = onClose) },
+                    enabled = state.test != TestResult.Testing,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.ContentPaste, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("粘贴配对链接")
+                }
+            }
+
+            if (state.discoveredHosts.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("发现局域网电脑（点击一键连接）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        state.discoveredHosts.forEach { host ->
+                            Surface(
+                                onClick = { vm.connectFromDiscovered(host, onConnected = onClose) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Filled.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(host.hostname, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(host.primaryLabel(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("连接", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
 
             Text(

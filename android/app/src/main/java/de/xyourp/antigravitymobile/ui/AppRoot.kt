@@ -3,17 +3,21 @@ package de.xyourp.antigravitymobile.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import de.xyourp.antigravitymobile.NavRequests
 import de.xyourp.antigravitymobile.PortraitCaptureActivity
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
@@ -32,6 +36,28 @@ fun AppRoot(repo: AppRepository) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
     val settingsVm: SettingsViewModel = viewModel(factory = appViewModelFactory { SettingsViewModel(repo) })
+    val settingsUi by settingsVm.state.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+
+    // Handle antigravity://c?... deep links tapped from WeChat / browser
+    LaunchedEffect(Unit) {
+        NavRequests.pendingConnectUri.collect { uri ->
+            if (!uri.isNullOrBlank()) {
+                NavRequests.pendingConnectUri.value = null
+                settingsVm.connectFromQr(
+                    raw = uri,
+                    onConnected = { showSettings = false },
+                    onNeedsSettings = { showSettings = true },
+                )
+            }
+        }
+    }
+
+    // Automatically discover LAN PCs whenever disconnected
+    LaunchedEffect(connected, settings?.isConfigured) {
+        if (!connected) settingsVm.discoverLanHosts()
+    }
+
     val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
         settingsVm.connectFromQr(
@@ -44,9 +70,10 @@ fun AppRoot(repo: AppRepository) {
         val opts = ScanOptions().apply {
             setCaptureActivity(PortraitCaptureActivity::class.java)
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("请将竖屏扫码框对准电脑终端或网页上的连接二维码")
+            setPrompt("对准电脑终端或 http://localhost:5000/connect 上的二维码")
             setBeepEnabled(false)
             setOrientationLocked(true)
+            addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
         }
         qrLauncher.launch(opts)
     }
@@ -91,8 +118,13 @@ fun AppRoot(repo: AppRepository) {
             configured = false,
             address = null,
             connecting = false,
+            discoveredHosts = settingsUi.discoveredHosts,
+            discovering = settingsUi.discovering,
+            onDiscover = { settingsVm.discoverLanHosts() },
+            onPickHost = { settingsVm.connectFromDiscovered(it, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
             onRetry = {},
             onScanQr = launchQrScan,
+            onPasteLink = { settingsVm.connectFromClipboard(ctx, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
             onOpenSettings = { showSettings = true },
         )
 
@@ -100,8 +132,13 @@ fun AppRoot(repo: AppRepository) {
             configured = true,
             address = "${current.host}:${current.wsPort}",
             connecting = true,
+            discoveredHosts = settingsUi.discoveredHosts,
+            discovering = settingsUi.discovering,
+            onDiscover = { settingsVm.discoverLanHosts() },
+            onPickHost = { settingsVm.connectFromDiscovered(it, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
             onRetry = { repo.socket.reconnectNow() },
             onScanQr = launchQrScan,
+            onPasteLink = { settingsVm.connectFromClipboard(ctx, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
             onOpenSettings = { showSettings = true },
         )
 

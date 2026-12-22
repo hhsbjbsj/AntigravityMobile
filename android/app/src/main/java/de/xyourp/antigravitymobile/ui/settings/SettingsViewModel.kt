@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
 import de.xyourp.antigravitymobile.net.ApiClient
+import de.xyourp.antigravitymobile.net.DiscoveredHost
+import de.xyourp.antigravitymobile.net.LanDiscovery
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +46,8 @@ data class SettingsUiState(
     val pairError: String? = null,
     val clipboardMessage: String? = null,
     val keepAliveEnabled: Boolean = false,
+    val discoveredHosts: List<DiscoveredHost> = emptyList(),
+    val discovering: Boolean = false,
 )
 
 class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
@@ -197,14 +201,15 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
         val text = raw.trim()
         if (text.isEmpty()) return null
 
-        // Format 1: antigravity://connect?host=...&ts=...&lan=...&port=5000&code=123456
+        // Format 1: antigravity://c?t=...&l=...&h=...&p=5000&k=123456 (compact)
+        //       or antigravity://connect?host=...&ts=...&lan=...&port=5000&code=123456 (legacy)
         if (text.startsWith("antigravity://", ignoreCase = true)) {
             val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return null
-            val ts = uri.getQueryParameter("ts")?.trim()?.takeIf { it.isNotBlank() }
-            val lan = uri.getQueryParameter("lan")?.trim()?.takeIf { it.isNotBlank() }
-            val host = uri.getQueryParameter("host")?.trim()?.takeIf { it.isNotBlank() }
-            val port = uri.getQueryParameter("port")?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
-            val code = uri.getQueryParameter("code")?.filter { it.isDigit() }?.take(6)?.takeIf { it.isNotBlank() }
+            val ts = (uri.getQueryParameter("t") ?: uri.getQueryParameter("ts"))?.trim()?.takeIf { it.isNotBlank() }
+            val lan = (uri.getQueryParameter("l") ?: uri.getQueryParameter("lan"))?.trim()?.takeIf { it.isNotBlank() }
+            val host = (uri.getQueryParameter("h") ?: uri.getQueryParameter("host"))?.trim()?.takeIf { it.isNotBlank() }
+            val port = (uri.getQueryParameter("p") ?: uri.getQueryParameter("port"))?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
+            val code = (uri.getQueryParameter("k") ?: uri.getQueryParameter("code"))?.filter { it.isDigit() }?.take(6)?.takeIf { it.isNotBlank() }
             val parsed = ParsedQr(ts, lan, host, port, code)
             return if (parsed.candidates().isNotEmpty()) parsed else null
         }
@@ -236,6 +241,30 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
         val bareHost = parts.firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !it.contains(" ") } ?: return null
         val barePort = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
         return ParsedQr(null, null, bareHost, barePort, null)
+    }
+
+    fun discoverLanHosts() {
+        if (_state.value.discovering) return
+        _state.value = _state.value.copy(discovering = true)
+        viewModelScope.launch {
+            val hosts = runCatching { LanDiscovery.discover() }.getOrDefault(emptyList())
+            _state.value = _state.value.copy(discoveredHosts = hosts, discovering = false)
+        }
+    }
+
+    fun connectFromDiscovered(host: DiscoveredHost, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
+        connectFromQr(host.toConnectUri(), onConnected = onConnected, onNeedsSettings = onNeedsSettings)
+    }
+
+    fun connectFromClipboard(context: Context, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (text.isBlank()) {
+            _state.value = _state.value.copy(test = TestResult.Failure("剪贴板为空，请先复制电脑终端或网页上的 antigravity:// 配对链接。"))
+            onNeedsSettings()
+            return
+        }
+        connectFromQr(text, onConnected = onConnected, onNeedsSettings = onNeedsSettings)
     }
 
     /**
