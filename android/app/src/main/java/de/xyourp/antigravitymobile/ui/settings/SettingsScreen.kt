@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -195,6 +196,29 @@ fun SettingsScreen(
                     }
                 }
                 state.pairError?.let { ResultLine(it, ok = false) }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // Background keep-alive + Live Updates capsule toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("后台常驻提醒与实况胶囊", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "开启后可在锁屏/后台持续接收智能体提问与审批，支持在通知栏直接点选选项、打字回复，并在 Android 16 上显示实况胶囊。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.keepAliveEnabled,
+                    onCheckedChange = { vm.setKeepAlive(ctx, it) },
+                )
             }
 
             Spacer(Modifier.height(24.dp))

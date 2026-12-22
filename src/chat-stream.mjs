@@ -1044,6 +1044,7 @@ function checkAndNotifyStructured(model) {
     } else {
         unchangedCount++;
     }
+    const agentJustStarted = isWorking && !lastStructuredWorking;
     const agentJustStopped = (lastStructuredWorking && !isWorking && !hasActionableInput)
         || (agentWasActive && !isWorking && !hasActionableInput && unchangedCount === 3);
     if (unchangedCount >= 3 && !isWorking) agentWasActive = false;
@@ -1060,8 +1061,29 @@ function checkAndNotifyStructured(model) {
         inputMsg = `需要您的确认 — ${buttons.map(b => b.label).join(', ')}`;
     }
 
-    // Push to Android / WebSocket
-    if (inputNeededNow) notifyCallback?.({ kind: 'input_needed', message: inputMsg });
+    // Push to Android / WebSocket (with structured prompt options + working state for Live Updates)
+    if (agentJustStarted) {
+        notifyCallback?.({
+            kind: 'working',
+            message: model?.title ? `正在处理：${model.title.slice(0, 60)}` : '智能体正在处理任务…',
+        });
+    }
+    if (inputNeededNow) {
+        notifyCallback?.({
+            kind: hasPrompt ? 'prompt' : 'input_needed',
+            message: inputMsg,
+            prompt: hasPrompt ? {
+                question: model.prompt.question || '',
+                options: (model.prompt.options || []).slice(0, 3).map(o => ({
+                    label: String(o.label || '').slice(0, 28),
+                    xpath: o.xpath || '',
+                })),
+                otherXpath: model.prompt.otherXpath || null,
+                submitXpath: model.prompt.submitXpath || null,
+                skipXpath: model.prompt.skipXpath || null,
+            } : null,
+        });
+    }
     if (agentJustStopped) notifyCallback?.({ kind: 'complete', message: '智能体已完成当前任务。' });
 
     // Push to Telegram (if enabled)

@@ -301,6 +301,105 @@ data class QuotaResponse(
     val models: List<QuotaModelInfo> = emptyList(),
 )
 
+// ---- Antigrative-Dashboard style telemetry (GET /api/dashboard) ----
+
+@Serializable
+data class CurrentConvMetrics(
+    val conversationId: String = "",
+    val model: String = "",
+    val turns: Int = 0,
+    val toolCalls: Int = 0,
+    val tps: Double = 0.0,
+    val lastTps: Double = 0.0,
+    val inputTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val totalTokens: Long = 0L,
+    val cacheHitRate: Double = 0.0,
+    val contextUsed: Long = 0L,
+    val contextLimit: Long = 1_000_000L,
+    val contextPercent: Double = 0.0,
+    val estimatedCostUsd: Double = 0.0,
+)
+
+@Serializable
+data class DashboardOverview(
+    val totalTokens: Long = 0L,
+    val inputTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cacheHitRate: Double = 0.0,
+    val totalCostUsd: Double = 0.0,
+    val weeklyTokens: Long = 0L,
+    val weeklyCostUsd: Double = 0.0,
+    val todayTokens: Long = 0L,
+    val todayCostUsd: Double = 0.0,
+    val conversationCount: Int = 0,
+    val turnCount: Int = 0,
+)
+
+@Serializable
+data class HeatmapDay(
+    val date: String = "",
+    val tokens: Long = 0L,
+    val costUsd: Double = 0.0,
+    val level: Int = 0,
+)
+
+@Serializable
+data class IcebergDay(
+    val date: String = "",
+    val label: String = "",
+    val newTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+)
+
+@Serializable
+data class PunchHour(
+    val hour: Int = 0,
+    val tokens: Long = 0L,
+    val turns: Int = 0,
+    val intensity: Double = 0.0,
+)
+
+@Serializable
+data class DashboardModelRow(
+    val name: String = "",
+    val family: String = "",
+    val inputTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val totalTokens: Long = 0L,
+    val cacheHitRate: Double = 0.0,
+    val costUsd: Double = 0.0,
+    val turns: Int = 0,
+)
+
+@Serializable
+data class QuotaBucketPace(
+    val name: String = "",
+    val remainingPercent: Int = 100,
+    val usedPercent: Int = 0,
+    val resetIn: String? = null,
+    val tier: String = "green",
+    val pace: String = "充裕",
+)
+
+@Serializable
+data class DashboardResponse(
+    val updatedAt: String? = null,
+    val current: CurrentConvMetrics? = null,
+    val overview: DashboardOverview = DashboardOverview(),
+    val heatmap: List<HeatmapDay> = emptyList(),
+    val iceberg: List<IcebergDay> = emptyList(),
+    val punchCard: List<PunchHour> = emptyList(),
+    val models: List<DashboardModelRow> = emptyList(),
+    val quotaAvailable: Boolean = false,
+    val quotaError: String? = null,
+    val quotaPlan: String? = null,
+    val quotaBuckets: List<QuotaBucketPace> = emptyList(),
+)
+
 /** One file to upload (in-memory). Not serialized — sent as multipart. */
 class UploadPart(val name: String, val mime: String?, val bytes: ByteArray)
 

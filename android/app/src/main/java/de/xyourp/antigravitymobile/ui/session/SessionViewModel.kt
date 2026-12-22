@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.ApprovalsResponse
 import de.xyourp.antigravitymobile.net.CdpSource
+import de.xyourp.antigravitymobile.net.DashboardResponse
 import de.xyourp.antigravitymobile.net.QuotaResponse
 import de.xyourp.antigravitymobile.net.Repo
 import kotlinx.coroutines.delay
@@ -43,6 +44,8 @@ data class SessionState(
     val sourcePreference: String = "auto",
     val quota: QuotaResponse? = null,
     val quotaLoading: Boolean = false,
+    val dashboard: DashboardResponse? = null,
+    val dashboardLoading: Boolean = false,
 )
 
 /**
@@ -60,6 +63,7 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     @Volatile private var lastChatActivityMs: Long = 0L
+    @Volatile private var lastDashboardRefreshMs: Long = 0L
     @Volatile private var screenActive: Boolean = false
 
     init {
@@ -67,6 +71,7 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
         loadModels()
         loadRepos()
         loadSources()
+        loadDashboard()
         observeSocket()
         pollAgentStatus()
         // Apply the persisted model choice as a fallback display value.
@@ -94,7 +99,14 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
     private fun observeSocket() {
         repo.socket.events.onEach { msg ->
             when (msg.event) {
-                "chat_update", "mobile_command" -> noteChatActivity()
+                "chat_update", "mobile_command" -> {
+                    noteChatActivity()
+                    val now = System.currentTimeMillis()
+                    if (now - lastDashboardRefreshMs > 12_000L) {
+                        lastDashboardRefreshMs = now
+                        loadDashboard()
+                    }
+                }
                 "model_changed" -> loadModels()
                 "approval_responded" -> {
                     _state.value = _state.value.copy(pendingApproval = null)
@@ -143,6 +155,20 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
                     val effective = if (prev?.available == true && prev.models.isNotEmpty()) prev
                     else QuotaResponse(available = false, error = it.message ?: "获取用量失败")
                     _state.value = _state.value.copy(quota = effective, quotaLoading = false)
+                }
+        }
+    }
+
+    fun loadDashboard(conversationId: String? = null, force: Boolean = false) {
+        _state.value = _state.value.copy(dashboardLoading = true)
+        viewModelScope.launch {
+            runCatching { repo.api.dashboard(conversationId, force) }
+                .onSuccess { d ->
+                    lastDashboardRefreshMs = System.currentTimeMillis()
+                    _state.value = _state.value.copy(dashboard = d, dashboardLoading = false)
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(dashboardLoading = false)
                 }
         }
     }

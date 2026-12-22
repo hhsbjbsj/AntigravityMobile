@@ -174,8 +174,8 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                         IconButton(onClick = { showConvPicker = true }) {
                             Icon(Icons.Filled.Add, "在项目中新建 2.0 对话")
                         }
-                        IconButton(onClick = { sessionVm.loadQuota(); showUsageSheet = true }) {
-                            Icon(Icons.Filled.BarChart, "用量")
+                        IconButton(onClick = { sessionVm.loadQuota(); sessionVm.loadDashboard(); showUsageSheet = true }) {
+                            Icon(Icons.Filled.BarChart, "用量仪表盘")
                         }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "设置") }
                     },
@@ -195,7 +195,15 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     ) { padding ->
         Box(if (isImmersiveScreen) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
-                Tab.Chat -> ChatScreen(vm = chatVm)
+                Tab.Chat -> ChatScreen(
+                    vm = chatVm,
+                    dashboard = session.dashboard,
+                    onOpenDashboard = {
+                        sessionVm.loadQuota()
+                        sessionVm.loadDashboard()
+                        showUsageSheet = true
+                    },
+                )
                 Tab.Files -> Column(Modifier.fillMaxSize()) {
                     RepoHeader(session.workspaceName) { showRepoSheet = true }
                     FilesScreen(
@@ -311,8 +319,12 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     if (showUsageSheet) {
         UsageSheet(
             quota = session.quota,
-            loading = session.quotaLoading,
-            onRefresh = { sessionVm.loadQuota(force = true) },
+            dashboard = session.dashboard,
+            loading = session.quotaLoading || session.dashboardLoading,
+            onRefresh = {
+                sessionVm.loadQuota(force = true)
+                sessionVm.loadDashboard(force = true)
+            },
             onDismiss = { showUsageSheet = false },
         )
     }

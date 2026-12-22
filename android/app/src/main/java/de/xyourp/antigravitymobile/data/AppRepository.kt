@@ -32,6 +32,7 @@ class AppRepository(private val settingsStore: SettingsStore) {
     val cursorTilt: Flow<Float> = settingsStore.cursorTilt
     val cursorOffsetY: Flow<Float> = settingsStore.cursorOffsetY
     val isMouseMode: Flow<Boolean> = settingsStore.isMouseMode
+    val keepAliveEnabled: Flow<Boolean> = settingsStore.keepAliveEnabled
     val lastTab: Flow<String?> = settingsStore.lastTab
 
     init {
@@ -71,6 +72,10 @@ class AppRepository(private val settingsStore: SettingsStore) {
 
     suspend fun saveIsMouseMode(isMouseMode: Boolean) {
         settingsStore.saveIsMouseMode(isMouseMode)
+    }
+
+    suspend fun saveKeepAliveEnabled(enabled: Boolean) {
+        settingsStore.saveKeepAliveEnabled(enabled)
     }
 
     suspend fun saveLastTab(tab: String) {

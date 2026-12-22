@@ -43,6 +43,7 @@ data class SettingsUiState(
     val pairing: Boolean = false,
     val pairError: String? = null,
     val clipboardMessage: String? = null,
+    val keepAliveEnabled: Boolean = false,
 )
 
 class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
@@ -57,6 +58,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
             val alpha = repo.cursorAlpha.first()
             val tilt = repo.cursorTilt.first()
             val offsetY = repo.cursorOffsetY.first()
+            val keepAlive = repo.keepAliveEnabled.first()
             _state.value = _state.value.copy(
                 host = s.host,
                 restPort = s.restPort.toString(),
@@ -66,6 +68,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 cursorTilt = tilt,
                 cursorOffsetY = offsetY,
                 paired = s.deviceToken.isNotBlank(),
+                keepAliveEnabled = keepAlive,
                 loaded = true,
             )
         }
@@ -100,6 +103,18 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
     fun onCursorAlpha(v: Float) { _state.value = _state.value.copy(cursorAlpha = v, saved = false) }
     fun onCursorTilt(v: Float) { _state.value = _state.value.copy(cursorTilt = v, saved = false) }
     fun onCursorOffsetY(v: Float) { _state.value = _state.value.copy(cursorOffsetY = v, saved = false) }
+
+    fun setKeepAlive(context: Context, enabled: Boolean) {
+        _state.value = _state.value.copy(keepAliveEnabled = enabled)
+        viewModelScope.launch {
+            repo.saveKeepAliveEnabled(enabled)
+        }
+        if (enabled) {
+            de.xyourp.antigravitymobile.AgentKeepAliveService.start(context)
+        } else {
+            de.xyourp.antigravitymobile.AgentKeepAliveService.stop(context)
+        }
+    }
 
     fun pushClipboard(context: Context) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

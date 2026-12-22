@@ -63,11 +63,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.xyourp.antigravitymobile.net.ActionButton
 import de.xyourp.antigravitymobile.net.Artifact
 import de.xyourp.antigravitymobile.net.AskPrompt
+import de.xyourp.antigravitymobile.net.DashboardResponse
 import de.xyourp.antigravitymobile.net.StructuredMessage
 import de.xyourp.antigravitymobile.ui.components.EmptyState
+import de.xyourp.antigravitymobile.ui.theme.AcceptGreen
+import de.xyourp.antigravitymobile.ui.theme.GitModifiedAmber
+import de.xyourp.antigravitymobile.ui.theme.RejectRed
+import de.xyourp.antigravitymobile.ui.usage.formatCompactTokens
 
 @Composable
-fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
+fun ChatScreen(
+    vm: ChatViewModel,
+    dashboard: DashboardResponse? = null,
+    onOpenDashboard: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     Box(modifier.fillMaxSize()) {
@@ -104,6 +114,10 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
+            dashboard?.let { dash ->
+                LiveMetricsStrip(dashboard = dash, onClick = onOpenDashboard)
+            }
+
             ChatInputBar(sending = state.sending, onSend = vm::send)
         }
 
@@ -119,6 +133,64 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
             onNew = vm::newConversation,
             onDismiss = vm::closeConversations,
         )
+    }
+}
+
+@Composable
+private fun LiveMetricsStrip(dashboard: DashboardResponse, onClick: () -> Unit) {
+    val cur = dashboard.current
+    val firstQuota = dashboard.quotaBuckets.firstOrNull()
+    if (cur == null && firstQuota == null) return
+
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (cur != null) {
+                if (cur.tps > 0.0) {
+                    Text(
+                        "⚡ ${cur.tps} t/s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    "📦 ${formatCompactTokens(cur.totalTokens)} (${cur.cacheHitRate.toInt()}%缓存)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AcceptGreen,
+                    maxLines = 1,
+                )
+                Text(
+                    "🧠 ${cur.contextPercent.toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (cur.contextPercent >= 80) RejectRed else if (cur.contextPercent >= 55) GitModifiedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (firstQuota != null) {
+                val qColor = when {
+                    firstQuota.remainingPercent >= 70 -> AcceptGreen
+                    firstQuota.remainingPercent >= 30 -> GitModifiedAmber
+                    else -> RejectRed
+                }
+                Text(
+                    "🔋 ${firstQuota.remainingPercent}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = qColor,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

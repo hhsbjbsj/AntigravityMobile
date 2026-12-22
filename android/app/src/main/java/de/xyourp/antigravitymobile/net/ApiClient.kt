@@ -183,6 +183,15 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
         return json.decodeFromString(getRaw(path))
     }
 
+    suspend fun dashboard(conversationId: String? = null, force: Boolean = false): DashboardResponse {
+        val qs = buildList {
+            if (!conversationId.isNullOrBlank()) add("conversationId=${encode(conversationId)}")
+            if (force) add("force=1")
+        }.joinToString("&")
+        val path = if (qs.isEmpty()) "/api/dashboard" else "/api/dashboard?$qs"
+        return json.decodeFromString(getRaw(path))
+    }
+
     suspend fun approvals(): ApprovalsResponse =
         json.decodeFromString(getRaw("/api/approvals"))
 

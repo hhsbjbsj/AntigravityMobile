@@ -26,6 +26,7 @@ import QRCode from 'qrcode';
 import * as CDP from './cdp-client.mjs';
 import * as ChatStream from './chat-stream.mjs';
 import * as QuotaService from './quota-service.mjs';
+import * as DashboardAnalytics from './dashboard-analytics.mjs';
 import * as Config from './config.mjs';
 import * as TelegramBot from './telegram-bot.mjs';
 import * as Tunnel from './tunnel.mjs';
@@ -1932,6 +1933,21 @@ app.get('/api/quota/raw', localhostOnly, async (req, res) => {
 // Quota discovery diagnostics (localhost only)
 app.get('/api/quota/diag', localhostOnly, (req, res) => {
     res.json(QuotaService.getDiagnostics());
+});
+
+// Antigrative-Dashboard style complete analytics (active conversation TPS/cache/context +
+// account-wide 84-day heatmap, 14-day iceberg, 24h punch card, unified model cost table, quota pace)
+app.get('/api/dashboard', async (req, res) => {
+    try {
+        const conversationId = typeof req.query.conversationId === 'string' && req.query.conversationId.trim()
+            ? req.query.conversationId.trim()
+            : null;
+        const forceQuota = req.query.force === '1' || req.query.force === 'true' || req.query.refresh === '1';
+        const data = await DashboardAnalytics.getDashboardData({ conversationId, forceQuota });
+        res.json(data);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
 // ============================================================================
