@@ -63,7 +63,15 @@ class FilesViewModel(private val repo: AppRepository) : ViewModel() {
             runCatching { repo.api.files(path) }
                 .onSuccess { r ->
                     if (r.error != null) {
-                        _state.value = _state.value.copy(loading = false, error = r.error)
+                        val isStalePath = path != null && (
+                            r.error.contains("outside workspace", ignoreCase = true) ||
+                            r.error.contains("not found", ignoreCase = true)
+                        )
+                        if (isStalePath) {
+                            navigate(null)
+                        } else {
+                            _state.value = _state.value.copy(loading = false, error = r.error)
+                        }
                     } else {
                         _state.value = _state.value.copy(
                             path = r.path,
@@ -75,7 +83,20 @@ class FilesViewModel(private val repo: AppRepository) : ViewModel() {
                         )
                     }
                 }
-                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "读取文件列表失败") }
+                .onFailure { err ->
+                    val msg = err.message ?: "读取文件列表失败"
+                    val isStalePath = path != null && (
+                        msg.contains("outside workspace", ignoreCase = true) ||
+                        msg.contains("403") ||
+                        msg.contains("404") ||
+                        msg.contains("not found", ignoreCase = true)
+                    )
+                    if (isStalePath) {
+                        navigate(null)
+                    } else {
+                        _state.value = _state.value.copy(loading = false, error = msg)
+                    }
+                }
         }
     }
 

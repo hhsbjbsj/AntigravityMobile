@@ -240,6 +240,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                         onDownloadItem = { filesVm.downloadItem(filesContext, it) },
                         onDownloadSelected = { filesVm.downloadSelected(filesContext) },
                         onUpload = { filesVm.upload(filesContext, it) },
+                        onResetToRoot = { filesVm.navigate(null) },
                     )
                 }
                 Tab.Git -> Column(Modifier.fillMaxSize()) {

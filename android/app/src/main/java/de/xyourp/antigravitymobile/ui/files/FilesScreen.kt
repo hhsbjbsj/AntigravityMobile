@@ -63,6 +63,7 @@ fun FilesScreen(
     onDownloadItem: (FileItem) -> Unit = {},
     onDownloadSelected: () -> Unit = {},
     onUpload: (List<Uri>) -> Unit = {},
+    onResetToRoot: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (state.openFile != null || state.fileLoading || state.fileError != null) {
@@ -125,11 +126,35 @@ fun FilesScreen(
                 state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
-                state.error != null -> EmptyState(
-                    icon = Icons.Filled.Folder,
-                    title = "无法加载文件列表",
-                    subtitle = state.error,
-                )
+                state.error != null -> Box(
+                    Modifier.fillMaxSize().padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Filled.Folder,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "无法加载文件列表",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            state.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        androidx.compose.material3.FilledTonalButton(onClick = onResetToRoot) {
+                            Text("返回工作区根目录重试")
+                        }
+                    }
+                }
                 state.items.isEmpty() && state.parent == null -> EmptyState(
                     icon = Icons.Filled.Folder,
                     title = "暂无文件",

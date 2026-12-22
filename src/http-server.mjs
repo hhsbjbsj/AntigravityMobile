@@ -221,8 +221,9 @@ const uploadAny = multer({
     limits: { fileSize: 500 * 1024 * 1024 }, // 500MB
 });
 
-// Workspace path (will be set dynamically via IDE detection or default to parent folder)
-let workspacePath = join(PROJECT_ROOT, '..');
+// Workspace path (will be set dynamically via IDE detection or default to repo root)
+let workspacePath = resolve(PROJECT_ROOT);
+let manualWorkspacePath = null; // Set when user explicitly selects a repo in the app
 Supervisor.setProjectRoot(workspacePath);
 let lastValidWorkspacePath = null;  // Track the last successfully detected path
 let workspacePollingActive = false;
@@ -238,6 +239,9 @@ async function startWorkspacePolling() {
         try {
             // The live screencast holds the 2.0 app's single CDP slot — skip while active.
             if (CDP.isLiveActive()) return;
+            // If the user explicitly picked a repo in the app, don't overwrite it via CDP polling.
+            if (manualWorkspacePath && existsSync(manualWorkspacePath)) return;
+
             let detectedPath = await CDP.getWorkspacePath();
 
             if (!detectedPath) {
@@ -253,8 +257,9 @@ async function startWorkspacePolling() {
             // Reset failure counter on success
             consecutiveFailures = 0;
 
-            // Normalize path: replace double backslashes with single
-            detectedPath = detectedPath.replace(/\\\\/g, '\\');
+            // Normalize path: replace double backslashes with single & resolve
+            detectedPath = resolve(detectedPath.replace(/\\\\/g, '\\'));
+            if (!existsSync(detectedPath)) return;
 
             // Update last valid path
             lastValidWorkspacePath = detectedPath;
@@ -335,10 +340,15 @@ function stopScreenshotScheduler() {
 // Cross-platform path comparison (case-insensitive on Windows, case-sensitive on Mac/Linux)
 const isWindows = process.platform === 'win32';
 function pathStartsWith(path, prefix) {
+    const p = resolve(path).replace(/[\\/]+$/, '');
+    const pre = resolve(prefix).replace(/[\\/]+$/, '');
+    const sep = isWindows ? '\\' : '/';
     if (isWindows) {
-        return path.toLowerCase().startsWith(prefix.toLowerCase());
+        const pl = p.toLowerCase();
+        const prel = pre.toLowerCase();
+        return pl === prel || pl.startsWith(prel + sep);
     }
-    return path.startsWith(prefix);
+    return p === pre || p.startsWith(pre + sep);
 }
 function pathEquals(path1, path2) {
     if (isWindows) {
@@ -2565,8 +2575,9 @@ app.post('/api/screen/mouse', Pairing.requirePaired, async (req, res) => {
 // ============================================================================
 // Repository selection — saved list of repo roots; selecting one sets workspace
 // ============================================================================
-function setWorkspace(path) {
-    workspacePath = path;
+function setWorkspace(path, manual = false) {
+    workspacePath = resolve(path);
+    if (manual) manualWorkspacePath = workspacePath;
     Supervisor.setProjectRoot(workspacePath);
     broadcast('workspace_changed', { path: workspacePath, projectName: basename(workspacePath) });
 }
@@ -2602,7 +2613,7 @@ app.post('/api/repos/select', (req, res) => {
     // Remember it too, so selecting a fresh path also adds it to the list.
     const repos = Config.getConfig('repos') || [];
     if (!repos.includes(path)) { repos.push(path); Config.updateConfig('repos', repos); }
-    setWorkspace(path);
+    setWorkspace(path, true);
     res.json({ success: true, workspace: workspacePath });
 });
 

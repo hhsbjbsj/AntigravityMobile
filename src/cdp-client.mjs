@@ -8,8 +8,50 @@
  */
 
 import { readFileSync, existsSync, readdirSync } from 'fs';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
+import { homedir } from 'os';
 import { EventEmitter } from 'events';
+
+/**
+ * Walk up from a file's directory to locate the enclosing repository/project root
+ * (preferring `.git`, then common project manifests) instead of returning a transient
+ * subfolder like `src` or `scripts` that changes every time another file is opened.
+ */
+function findProjectRoot(startDir) {
+    if (!startDir) return startDir;
+    let cur;
+    try { cur = resolve(startDir); } catch { return startDir; }
+    if (!existsSync(cur)) return startDir;
+
+    const home = (() => { try { return resolve(homedir()).toLowerCase(); } catch { return ''; } })();
+    const chain = [];
+    let p = cur;
+    for (let depth = 0; depth < 12; depth++) {
+        if (home && p.toLowerCase() === home) break;
+        chain.push(p);
+        const parent = dirname(p);
+        if (!parent || parent === p) break;
+        p = parent;
+    }
+
+    // Pass 1: enclosing .git directory/file is the most authoritative workspace root
+    for (const dir of chain) {
+        try {
+            if (existsSync(join(dir, '.git'))) return dir;
+        } catch {}
+    }
+
+    // Pass 2: common project root markers (pick the outermost marker inside the chain)
+    const markers = ['package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'settings.gradle.kts', 'settings.gradle', 'pom.xml'];
+    for (let i = chain.length - 1; i >= 0; i--) {
+        const dir = chain[i];
+        if (markers.some(m => { try { return existsSync(join(dir, m)); } catch { return false; } })) {
+            return dir;
+        }
+    }
+
+    return cur;
+}
 
 export const screenEvents = new EventEmitter();
 
@@ -1124,12 +1166,14 @@ export async function getWorkspacePath() {
             }
         }
 
-        // Fallback
+        // Fallback: walk up from the open file's directory to the true project/repo root
+        // so workspacePath doesn't jump between subfolders like `src` and `scripts`.
         const parentParts = pathParts.slice(0, -1);
-        const fallback = isWindows
+        const rawParent = isWindows
             ? parentParts[0] + '\\' + parentParts.slice(1).join('\\')
             : '/' + parentParts.join('/');
-        console.log(`[CDP getWorkspacePath] Fallback: "${fallback}"`);
+        const fallback = findProjectRoot(rawParent);
+        console.log(`[CDP getWorkspacePath] Fallback: "${rawParent}" -> "${fallback}"`);
         return fallback;
 
     } finally {
