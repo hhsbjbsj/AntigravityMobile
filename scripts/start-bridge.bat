@@ -17,10 +17,11 @@ echo   （请保持此窗口开启，关闭窗口将停止服务）
 echo.
 
 node src\http-server.mjs
+set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.
-echo   桥接服务已停止。
+echo   桥接服务已停止 (退出码: %EXIT_CODE%)。
 REM 由 desktop-helper.exe 托管启动时 (MOBILE_SUPERVISED=1) 跳过 pause 以便自动拉起
-if "%MOBILE_SUPERVISED%"=="1" exit /b
+if "%MOBILE_SUPERVISED%"=="1" exit /b %EXIT_CODE%
 echo   按任意键关闭窗口。
 pause >nul
