@@ -1,18 +1,29 @@
-name: Build Antigravity Mobile APK
+name: Build & Release Antigravity Mobile
 
 on:
   push:
     branches: [ "**" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build:
-    name: Build Android Debug APK
+  build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Extract App Version
+        id: meta
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts || echo "1.4.0")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -39,14 +50,134 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Rename APK with Version and Run Number
+      - name: Package APK with Version
         run: |
           mkdir -p dist-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/AntigravityMobile-v1.4.0-run${{ github.run_number }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/AntigravityMobile-v${{ steps.meta.outputs.version }}-Android.apk"
 
-      - name: Upload Debug APK
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AntigravityMobile-v1.4.0-run${{ github.run_number }}-APK
+          name: AntigravityMobile-v${{ steps.meta.outputs.version }}-Android-APK
           path: dist-apk/*.apk
           retention-days: 30
+
+  build-windows:
+    name: Build Windows Portable Bundle
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Extract App Version
+        id: meta
+        shell: pwsh
+        run: |
+          $m = Select-String -Path android/app/build.gradle.kts -Pattern 'versionName\s*=\s*"([^"]+)"'
+          $ver = if ($m) { $m.Matches[0].Groups[1].Value } else { "1.4.0" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Cache Rust Build Artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-helper
+
+      - name: Build desktop-helper.exe (Release)
+        working-directory: rust-helper
+        run: cargo build --release
+
+      - name: Assemble Clean Windows Portable Bundle
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $stage = "dist-win/AntigravityMobile-Windows"
+          New-Item -ItemType Directory -Force -Path "$stage/rust-helper/target/release" | Out-Null
+
+          Copy-Item "start.bat" "$stage/"
+          Copy-Item "package.json" "$stage/"
+          Copy-Item "package-lock.json" "$stage/"
+          Copy-Item "README.md" "$stage/"
+          Copy-Item -Recurse "src" "$stage/src"
+          Copy-Item -Recurse "public" "$stage/public"
+          Copy-Item -Recurse "scripts" "$stage/scripts"
+          Copy-Item "rust-helper/target/release/desktop-helper.exe" "$stage/rust-helper/target/release/"
+
+          $guide = @(
+            "Antigravity Mobile 移动伴侣 v$ver — Windows 绿色便携版使用说明",
+            "================================================================",
+            "",
+            "1. 前置要求：",
+            "   - 电脑已安装 Node.js 18+（未安装请前往 https://nodejs.org/ 下载）",
+            "   - 电脑已安装 Google Antigravity 桌面端",
+            "   - 如需外网/异地远程连接，电脑与手机各安装一个 Tailscale（https://tailscale.com/）",
+            "",
+            "2. 启动电脑端：",
+            "   - 将本压缩包解压到任意文件夹（不要直接在压缩包内运行）",
+            "   - 双击运行 start.bat",
+            "   - 首次运行会自动安装 Node 依赖，并拉起双屏桌面助手 desktop-helper.exe 与端口 5000 桥接服务",
+            "   - 控制台会显示本机的「局域网访问 IP」和「Tailscale 访问 IP」",
+            "",
+            "3. 连接手机端：",
+            "   - 在安卓手机安装 AntigravityMobile-v$ver-Android.apk",
+            "   - 打开 App -> 右上角「设置」-> 填入电脑 IP（局域网或 Tailscale IP），端口 5000 -> 测试连接 -> 保存",
+            "",
+            "4. 常用技巧：",
+            "   - 屏幕页支持：主副双屏一键切换、横屏沉浸全屏、长按标题栏震动后直接拖拽窗口、一键手掌拖拽锁定",
+            "   - 对话页支持：完整历史聊天记录、切换历史对话、发送消息、审批操作",
+            "   - 顶部柱状图可随时查看当前模型配额剩余"
+          ) -join "`r`n"
+          [System.IO.File]::WriteAllText("$PWD/$stage/使用说明.txt", $guide, (New-Object System.Text.UTF8Encoding($false)))
+
+          New-Item -ItemType Directory -Force -Path "dist-zip" | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist-zip/AntigravityMobile-v$ver-Windows.zip" -Force
+
+      - name: Upload Windows Portable Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntigravityMobile-v${{ steps.meta.outputs.version }}-Windows-ZIP
+          path: dist-zip/*.zip
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-android, build-windows]
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Download All Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ needs.build-android.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="v${VER}"
+          NOTES=$(cat <<EOF
+          ## Antigravity Mobile 移动伴侣 ${TAG}（中文全功能版）
+
+          直接下载下方两个文件即可开箱使用（无需安装 Rust 或 Android Studio）：
+
+          - **📱 安卓客户端**：\`AntigravityMobile-${TAG}-Android.apk\`（直接安装到手机）
+          - **💻 Windows 电脑端便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（已内置 \`desktop-helper.exe\` 双屏桌面助手与 \`start.bat\` 一键脚本，解压后双击 \`start.bat\` 即可自动安装 Node 依赖并启动整套服务）
+
+          ### 核心特性
+          - 完整聊天记录直读与对话切换（适配最新 Antigravity v2.42+）
+          - 实时模型配额查询（三层自动回退：官方 CLI / 本地 LS / CDP 面板直读）
+          - 全桌面双屏/多屏切换 + 手机横屏沉浸式全屏操控
+          - 原生 Windows 虚拟桌面硬件级拖拽（支持长按震动后拖拽、双击拖拽与一键手掌拖拽锁定）
+          EOF
+          )
+
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$REPO" --title "Antigravity Mobile ${TAG}（中文版）" --notes "$NOTES" --latest
+            gh release upload "$TAG" release-assets/* -R "$REPO" --clobber
+          else
+            gh release create "$TAG" release-assets/* -R "$REPO" --title "Antigravity Mobile ${TAG}（中文版）" --notes "$NOTES" --latest
+          fi

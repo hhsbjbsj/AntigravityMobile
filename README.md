@@ -4,6 +4,13 @@
 
 > 基于 [AvenalJ/AntigravityMobile](https://github.com/AvenalJ/AntigravityMobile) 与原生 Android / Rust 桌面助手分支持续增强，已完成最新 Antigravity 兼容性升级、多项核心缺陷修复与全端简体中文汉化。
 
+## 🚀 直接下载（推荐，免编译开箱即用）
+
+前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载两个文件即可使用（无需安装 Rust 或 Android Studio）：
+
+1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（已内置预编译 `desktop-helper.exe` 双屏桌面助手）→ 解压后双击 **`start.bat`**（需提前安装 [Node.js 18+](https://nodejs.org/)，首次运行会自动执行 `npm install`）。
+2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 打开右上角「设置」填入电脑控制台显示的 **局域网 IP** 或 **Tailscale IP**（端口 `5000`）→ 点击测试连接并保存。
+
 <p align="center">
   <img src="screenshots/screenshot.png" width="620" alt="管理后台界面" style="border:1px solid #30363d;border-radius:8px;" />
 </p>
