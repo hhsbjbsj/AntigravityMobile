@@ -81,7 +81,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     }
 
     fun refreshNow() {
-        // No-op for streams, it naturally refreshes
+        repo.socket.send("""{"action":"watch_screen"}""")
     }
 
     fun click(nx: Float, ny: Float) = input { repo.api.screenClick(nx.toDouble(), ny.toDouble()) }

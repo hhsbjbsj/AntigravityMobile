@@ -2014,13 +2014,21 @@ app.post('/api/cdp/target', async (req, res) => {
     }
 });
 
-// Live screen as a lightweight JPEG — latest whole-desktop frame from the helper.
+// Live screen as a lightweight JPEG — desktop-helper frame preferred, CDP screencast fallback.
 app.get('/api/screen/live.jpg', async (req, res) => {
-    const frame = HelperBridge.getLatestFrame();
-    if (!frame) return res.status(503).json({ error: 'No frame yet (is desktop-helper running?)' });
-    res.set('Content-Type', 'image/jpeg');
-    res.set('Cache-Control', 'no-store');
-    res.send(frame);
+    try {
+        let frame = HelperBridge.getLatestFrame();
+        if (!frame) {
+            const b64 = await CDP.getLiveFrame(3000).catch(() => null);
+            if (b64) frame = Buffer.from(b64, 'base64');
+        }
+        if (!frame) return res.status(503).json({ error: '暂无画面帧（请确认 Antigravity 窗口未最小化，或启动 desktop-helper.exe）' });
+        res.set('Content-Type', 'image/jpeg');
+        res.set('Cache-Control', 'no-store');
+        res.send(frame);
+    } catch (e) {
+        res.status(503).json({ error: e.message });
+    }
 });
 
 // ============================================================================
@@ -2199,17 +2207,19 @@ app.get('/api/pair/status', (req, res) => {
     res.json({ paired: Pairing.isPaired(req.get('x-device-token')) });
 });
 
-// Tap-to-control. Coordinates are normalised (0..1) over the captured desktop;
-// the desktop helper (desktop-helper.exe) maps them to absolute pixels for enigo.
-// Full-desktop control replaces the old CDP/window + mouse_injector.py path.
-// All input routes require a paired device (full-PC-control gate).
+// Tap-to-control. Uses desktop-helper.exe for whole-desktop native control when
+// connected, and gracefully falls back to CDP window input when running without Rust helper.
 app.post('/api/screen/click', Pairing.requirePaired, async (req, res) => {
     try {
         const x = Number(req.body?.x), y = Number(req.body?.y);
         const count = Number(req.body?.clickCount) || 1;
-        for (let i = 0; i < count; i++) {
-            HelperBridge.sendInput({ type: 'button', x, y, button: 'left', down: true });
-            HelperBridge.sendInput({ type: 'button', x, y, button: 'left', down: false });
+        if (HelperBridge.isConnected()) {
+            for (let i = 0; i < count; i++) {
+                HelperBridge.sendInput({ type: 'button', x, y, button: 'left', down: true });
+                HelperBridge.sendInput({ type: 'button', x, y, button: 'left', down: false });
+            }
+        } else {
+            await CDP.clickAt(x, y, count);
         }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
@@ -2228,8 +2238,13 @@ app.post('/api/screen/codec', Pairing.requirePaired, (req, res) => {
 
 app.post('/api/screen/type', Pairing.requirePaired, async (req, res) => {
     try {
-        const ok = HelperBridge.sendInput({ type: 'text', text: String(req.body?.text ?? '') });
-        if (!ok) return res.status(503).json({ success: false, error: 'helper not connected' });
+        const text = String(req.body?.text ?? '');
+        if (HelperBridge.isConnected()) {
+            const ok = HelperBridge.sendInput({ type: 'text', text });
+            if (!ok) return res.status(503).json({ success: false, error: 'helper not connected' });
+        } else {
+            await CDP.typeText(text);
+        }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -2237,8 +2252,12 @@ app.post('/api/screen/type', Pairing.requirePaired, async (req, res) => {
 app.post('/api/screen/key', Pairing.requirePaired, async (req, res) => {
     try {
         const { key, ctrl, alt, shift, meta } = req.body || {};
-        const ok = HelperBridge.sendKeyPress(String(key ?? ''), { ctrl, alt, shift, meta });
-        if (!ok) return res.status(503).json({ success: false, error: 'helper not connected' });
+        if (HelperBridge.isConnected()) {
+            const ok = HelperBridge.sendKeyPress(String(key ?? ''), { ctrl, alt, shift, meta });
+            if (!ok) return res.status(503).json({ success: false, error: 'helper not connected' });
+        } else {
+            await CDP.pressKey(String(key ?? ''));
+        }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -2246,12 +2265,14 @@ app.post('/api/screen/key', Pairing.requirePaired, async (req, res) => {
 app.post('/api/screen/scroll', Pairing.requirePaired, async (req, res) => {
     try {
         const { x, y, deltaY } = req.body || {};
-        HelperBridge.sendInput({
-            type: 'scroll',
-            x: x !== undefined ? Number(x) : 0.5,
-            y: y !== undefined ? Number(y) : 0.5,
-            dx: 0, dy: Number(deltaY) || 0,
-        });
+        const nx = x !== undefined ? Number(x) : 0.5;
+        const ny = y !== undefined ? Number(y) : 0.5;
+        const dy = Number(deltaY) || 0;
+        if (HelperBridge.isConnected()) {
+            HelperBridge.sendInput({ type: 'scroll', x: nx, y: ny, dx: 0, dy });
+        } else {
+            await CDP.scrollAt(nx, ny, dy);
+        }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -2260,12 +2281,16 @@ app.post('/api/screen/mouse', Pairing.requirePaired, async (req, res) => {
     try {
         const { type, x, y, dx, dy, button } = req.body || {};
         const nx = Number(x), ny = Number(y);
-        if (type === 'mouseMoved') {
-            HelperBridge.sendInput({ type: 'move', x: nx, y: ny });
-        } else if (type === 'mousePressed') {
-            HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button: button || 'left', down: true });
-        } else if (type === 'mouseReleased') {
-            HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button: button || 'left', down: false });
+        if (HelperBridge.isConnected()) {
+            if (type === 'mouseMoved') {
+                HelperBridge.sendInput({ type: 'move', x: nx, y: ny });
+            } else if (type === 'mousePressed') {
+                HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button: button || 'left', down: true });
+            } else if (type === 'mouseReleased') {
+                HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button: button || 'left', down: false });
+            }
+        } else {
+            await CDP.dispatchMouse(type, nx, ny, button || 'none');
         }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
@@ -2842,11 +2867,19 @@ wss.on('connection', (ws) => {
                 const base64 = await CDP.captureScreenshot();
                 ws.send(JSON.stringify({ event: 'screenshot', data: { image: base64 } }));
             } else if (msg.action === 'watch_screen') {
-                // The helper streams continuously; just push the latest cached
-                // frame so an idle desktop paints instantly instead of waiting
-                // for the next DXGI change.
-                const latest = HelperBridge.getLatestFrame();
-                if (latest && ws.readyState === WebSocket.OPEN) ws.send(latest);
+                // Prefer whole-desktop Rust helper when connected; otherwise seamlessly
+                // fall back to CDP screencast so the Screen tab works zero-config!
+                if (HelperBridge.isConnected()) {
+                    const latest = HelperBridge.getLatestFrame();
+                    if (latest && ws.readyState === WebSocket.OPEN) {
+                        ws.send(Buffer.concat([Buffer.from([0x4A]), latest]));
+                    }
+                } else {
+                    const b64 = await CDP.keepScreenAlive().catch(() => CDP.getCachedLiveFrame());
+                    if (b64 && ws.readyState === WebSocket.OPEN) {
+                        ws.send(Buffer.concat([Buffer.from([0x4A]), Buffer.from(b64, 'base64')]));
+                    }
+                }
             }
         } catch (e) {
             ws.send(JSON.stringify({ event: 'error', data: { message: e.message } }));
@@ -2860,11 +2893,21 @@ wss.on('connection', (ws) => {
 });
 
 // Broadcast binary frames from the Rust helper (whole-desktop capture) to the
-// connected phone WS clients. Replaces the CDP single-window screencast.
+// connected phone WS clients.
 HelperBridge.helperEvents.on('frame', (buf) => {
     for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN) {
             ws.send(buf);
+        }
+    }
+});
+// Fallback: broadcast live CDP screencast frames (tagged 0x4A 'J') when desktop-helper is offline
+CDP.screenEvents.on('frame', (b64) => {
+    if (HelperBridge.isConnected() || clients.size === 0) return;
+    const tagged = Buffer.concat([Buffer.from([0x4A]), Buffer.from(b64, 'base64')]);
+    for (const ws of clients) {
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(tagged);
         }
     }
 });

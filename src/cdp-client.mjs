@@ -331,11 +331,13 @@ async function ensureLive() {
         });
         client.ws.on('close', () => { if (live === state) live = null; });
         await client.send('Page.enable');
+        // Refresh CSS viewport dimensions so normalized (0..1) taps map accurately
+        await cssViewport(client).catch(() => {});
         // Best-effort: nudge an occluded window to composite. (Won't un-minimize —
         // a minimized Electron window has no surface for CDP to capture.)
         await client.send('Page.bringToFront').catch(() => {});
         await client.send('Page.startScreencast', {
-            format: 'jpeg', quality: 55, everyNthFrame: 1, maxWidth: 1600, maxHeight: 1000,
+            format: 'jpeg', quality: 60, everyNthFrame: 1, maxWidth: 1600, maxHeight: 1000,
         });
         live = state;
         return state;
@@ -370,11 +372,17 @@ export async function getLiveFrame(maxWaitMs = 4000) {
     });
 }
 
+/** Return the latest cached CDP screencast frame (base64 jpeg) without blocking. */
+export function getCachedLiveFrame() {
+    return live?.latest || null;
+}
+
 /** Keep the screencast running for WebSocket clients. */
 export async function keepScreenAlive() {
     return withCdpLock(async () => {
         const state = await ensureLive();
         state.lastAccess = Date.now();
+        return state.latest;
     });
 }
 
@@ -585,10 +593,9 @@ export function getAbsoluteViewport() {
 }
 
 async function cssViewport(client) {
-    // Runtime.evaluate is reliable across these Electron targets; Page.getLayoutMetrics
-    // can hang on the 2.0 app, so use innerWidth/innerHeight instead.
+    // CDP Input.dispatchMouseEvent operates in CSS pixels (window.innerWidth/innerHeight).
     const res = await client.send('Runtime.evaluate', {
-        expression: '({x: window.screenLeft * window.devicePixelRatio, y: window.screenTop * window.devicePixelRatio, w: window.innerWidth * window.devicePixelRatio, h: window.innerHeight * window.devicePixelRatio})',
+        expression: '({x: window.screenLeft, y: window.screenTop, w: window.innerWidth, h: window.innerHeight})',
         returnByValue: true,
     });
     const v = res?.result?.value || {};

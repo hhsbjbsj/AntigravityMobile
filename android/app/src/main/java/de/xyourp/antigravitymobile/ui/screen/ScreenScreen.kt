@@ -503,24 +503,26 @@ private fun ControlBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { onModeChange(if (inputMode == InputMode.Touch) InputMode.Mouse else InputMode.Touch) }) {
+                IconButton(onClick = { onModeChange(if (inputMode == InputMode.Touch) InputMode.Mouse else InputMode.Touch) }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         if (inputMode == InputMode.Touch) Icons.Filled.TouchApp else Icons.Filled.Mouse,
                         "切换触控/鼠标模式"
                     )
                 }
-                IconButton(onClick = onToggleAuto) {
+                IconButton(onClick = onToggleAuto, modifier = Modifier.size(40.dp)) {
                     Icon(
                         if (autoRefresh) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         if (autoRefresh) "暂停实时画面" else "恢复实时画面",
                     )
                 }
-                IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "刷新") }
-                IconButton(onClick = { onScroll(-400f) }) { Icon(Icons.Filled.KeyboardArrowUp, "向上滚动") }
-                IconButton(onClick = { onScroll(400f) }) { Icon(Icons.Filled.KeyboardArrowDown, "向下滚动") }
-                IconButton(onClick = { fire("Enter") }) { Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "回车") }
-                IconButton(onClick = { fire("Backspace") }) { Icon(Icons.Filled.Backspace, "退格") }
-                IconButton(onClick = { fire("Escape") }) { Text("Esc", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.Refresh, "刷新") }
+                IconButton(onClick = { onScroll(-400f) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.KeyboardArrowUp, "向上滚动") }
+                IconButton(onClick = { onScroll(400f) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "向下滚动") }
+                IconButton(onClick = { fire("Enter") }, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "回车") }
+                IconButton(onClick = { fire("Backspace") }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.Backspace, "退格") }
+                IconButton(onClick = { fire("Escape") }, modifier = Modifier.size(40.dp)) {
+                    Text("Esc", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
