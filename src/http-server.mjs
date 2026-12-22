@@ -2047,41 +2047,50 @@ app.get('/api/dashboard', async (req, res) => {
 // Model & Mode Control Endpoints
 // ============================================================================
 
-// Get current model and mode (dynamically merges live quota models with latest catalog)
+// Get current model, reasoning effort, and structured catalog
 app.get('/api/models', async (req, res) => {
     try {
         const quota = await QuotaService.getQuota({ background: true }).catch(() => null);
         const liveNames = (quota?.available && Array.isArray(quota.models)) ? quota.models.map(m => m.name) : [];
         const result = await CDP.getAvailableModels(liveNames);
-        const modeResult = await CDP.getModelAndMode();
         res.json({
             models: result.models || CDP.KNOWN_MODELS,
-            currentModel: modeResult.model || result.current || 'Unknown',
-            currentMode: modeResult.mode || 'Unknown'
+            catalog: result.catalog || CDP.MODEL_CATALOG,
+            currentModel: result.current || 'Unknown',
+            currentBaseModel: result.currentBaseModel || null,
+            currentEffort: result.currentEffort || null,
+            currentMode: result.currentMode || 'Unknown',
         });
     } catch (e) {
         // Return latest known defaults on error
         res.json({
             models: CDP.KNOWN_MODELS,
+            catalog: CDP.MODEL_CATALOG,
             currentModel: 'Unknown',
+            currentBaseModel: null,
+            currentEffort: null,
             currentMode: 'Unknown',
-            error: e.message
+            error: e.message,
         });
     }
 });
 
-// Set model
+// Set model and optional reasoning effort ({ model: "Gemini Neon", effort: "High" })
 app.post('/api/models/set', async (req, res) => {
     try {
-        const { model } = req.body;
-        console.log('[SetModel] Request received for model:', model);
+        const { model, effort } = req.body || {};
+        console.log('[SetModel] Request received:', model, 'effort:', effort || '(default)');
         if (!model) {
             return res.status(400).json({ error: 'Model name required' });
         }
-        const result = await CDP.setModel(model);
+        const result = await CDP.setModel(model, effort || null);
         console.log('[SetModel] CDP result:', JSON.stringify(result));
         if (result.success) {
-            broadcast('model_changed', { model: result.selected });
+            broadcast('model_changed', {
+                model: result.selected,
+                baseModel: result.baseModel || null,
+                effort: result.effort || null,
+            });
         }
         res.json(result);
     } catch (e) {

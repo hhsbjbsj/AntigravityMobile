@@ -124,7 +124,8 @@ irm https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/in
 
 ## 📈 演进里程碑
 
-- **`v1.8.1`**：升级纯 Win32 `SendInput` 鼠标点击/滚轮注入（零 `dwExtraInfo` 标签）+ Windows 托盘/控制台标准 UAC 管理员提权与手机端权限状态提示，彻底解锁**米哈游启动器、任务管理器、游戏启动器及安装程序**等高权限窗口的点击与拖拽操控。
+- **`v1.9.0`**：新增**手机端模型切换 + ChatGPT 风格推理强度滑块（低 / 中 / 高 / 超高）**，支持在对话输入框上方胶囊与顶部模型栏一键调节 Gemini / Claude / Orchestrator 模型及对应推理深度，实时同步至电脑端 Antigravity。
+- **`v1.8.1–v1.8.2`**：升级纯 Win32 `SendInput` 鼠标点击/滚轮注入 + Windows 托盘/控制台标准 UAC 管理员提权（解锁米哈游启动器、任务管理器等高权限窗口）+ 真正零黑框托盘子进程 + 修复工作区根目录识别与文件列表越界自动回退。
 - **`v1.8.0`**：Windows 零黑窗系统托盘模式 + PowerShell 一行安装脚本 + Android 应用内自动更新 + 多主机一键切换 + 会话内 Diff 抽屉 + 4×2 手机桌面额度小组件。
 - **`v1.7.0`**：局域网 UDP `:5001` 零配置自动发现 + 纯 ASCII 终端二维码（彻底修复中文 CMD 错位）+ 紧凑短链扫码与链接粘贴连接。
 - **`v1.6.0`**：全套 Antigrative 用量与消耗大屏（热力图 / 冰山图 / 24h 作息 / 费用拆解 / TPS）+ 可交互选项与快捷回复通知 + 后台保活 + Android 16 实况胶囊。

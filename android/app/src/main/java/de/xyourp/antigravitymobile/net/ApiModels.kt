@@ -39,9 +39,23 @@ data class ChatSnapshot(
 )
 
 @Serializable
+data class ModelCatalogItem(
+    val name: String = "",
+    val family: String = "",
+    val efforts: List<String> = emptyList(),
+    val defaultEffort: String = "",
+    val isNew: Boolean = false,
+    val isOrchestrator: Boolean = false,
+    val subOptions: List<String> = emptyList(),
+)
+
+@Serializable
 data class ModelsResponse(
     val models: List<String> = emptyList(),
+    val catalog: List<ModelCatalogItem> = emptyList(),
     val currentModel: String? = null,
+    val currentBaseModel: String? = null,
+    val currentEffort: String? = null,
     val currentMode: String? = null,
     val error: String? = null,
 )
@@ -50,6 +64,8 @@ data class ModelsResponse(
 data class SetModelResponse(
     val success: Boolean = false,
     val selected: String? = null,
+    val baseModel: String? = null,
+    val effort: String? = null,
     val error: String? = null,
 )
 

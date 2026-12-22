@@ -171,8 +171,13 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun models(): ModelsResponse =
         json.decodeFromString(getRaw("/api/models"))
 
-    suspend fun setModel(model: String): SetModelResponse =
-        json.decodeFromString(postRaw("/api/models/set", bodyOf("model", model)))
+    suspend fun setModel(model: String, effort: String? = null): SetModelResponse {
+        val body = buildJsonObject {
+            put("model", model)
+            if (!effort.isNullOrBlank()) put("effort", effort)
+        }.toString()
+        return json.decodeFromString(postRaw("/api/models/set", body))
+    }
 
     suspend fun quota(force: Boolean = false, background: Boolean = false): QuotaResponse {
         val qs = buildList {

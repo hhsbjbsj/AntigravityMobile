@@ -1239,7 +1239,9 @@ export async function getModelAndMode() {
                         // Priority 1: Durable Antigravity 2.x ARIA hook
                         const ml = document.querySelector('[aria-label^="Select model, current:"]');
                         if (ml) {
-                            model = (ml.getAttribute('aria-label') || '').replace('Select model, current:', '').trim();
+                            const rawAria = (ml.getAttribute('aria-label') || '').replace('Select model, current:', '').trim();
+                            const cleanAria = rawAria.replace(/\.\s*Applies to.*$/i, '').trim();
+                            model = ((ml.innerText || '').trim().replace(/\s+/g, ' ')) || cleanAria;
                         }
                         
                         // Look for model selector - P/SPAN/BUTTON matching current Antigravity model catalog
@@ -1306,61 +1308,220 @@ export async function getModelAndMode() {
 }
 
 /**
- * Latest Antigravity model catalog (updated for Antigravity 2.42+ / Dec 2026)
+ * Structured Antigravity 2.42+ model catalog with exact per-model reasoning effort levels.
  */
-export const KNOWN_MODELS = [
-    'Orchestrator',
-    'Gemini Neon (High)',
-    'Gemini Neon (Medium)',
-    'Gemini Neon (Low)',
-    'Gemini Neon (Extra)',
-    'Gemini Carbon (High)',
-    'Gemini Carbon (Medium)',
-    'Gemini Helium (High)',
-    'Gemini Helium (Medium)',
-    'Gemini Hydrogen (High)',
-    'Claude Sonnet 5.5 (Thinking)',
-    'Claude Opus 5.5 (Thinking)',
+export const MODEL_CATALOG = [
+    {
+        name: 'Gemini Neon',
+        family: 'Gemini',
+        efforts: ['Low', 'Medium', 'High', 'Extra High'],
+        defaultEffort: 'High',
+        isNew: true,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Gemini Carbon',
+        family: 'Gemini',
+        efforts: ['Low', 'Medium', 'High'],
+        defaultEffort: 'Medium',
+        isNew: false,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Gemini Helium',
+        family: 'Gemini',
+        efforts: ['Low', 'Medium', 'High', 'Extra High'],
+        defaultEffort: 'Medium',
+        isNew: true,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Gemini Hydrogen',
+        family: 'Gemini',
+        efforts: ['Low', 'Medium', 'High', 'Extra High'],
+        defaultEffort: 'Medium',
+        isNew: false,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Claude Opus 5.5',
+        family: 'Claude',
+        efforts: ['Low', 'Medium', 'High'],
+        defaultEffort: 'Medium',
+        isNew: false,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Claude Sonnet 5.5',
+        family: 'Claude',
+        efforts: ['Low', 'Medium', 'High'],
+        defaultEffort: 'Medium',
+        isNew: false,
+        isOrchestrator: false,
+        subOptions: [],
+    },
+    {
+        name: 'Orchestrator',
+        family: 'Orchestrator',
+        efforts: [],
+        defaultEffort: '',
+        isNew: true,
+        isOrchestrator: true,
+        subOptions: ['Gemini Neon Medium', 'Gemini Carbon Medium', 'Claude Opus 5.5 Medium'],
+    },
 ];
 
+export const KNOWN_MODELS = MODEL_CATALOG.flatMap((m) =>
+    m.efforts.length > 0 ? m.efforts.map((e) => `${m.name} (${e})`) : [m.name]
+);
+
 /**
- * Get list of available models
- * Returns: { models: string[], current: string }
- * Merges live models (e.g. from QuotaService) with KNOWN_MODELS so new releases appear automatically.
+ * Normalize an effort label (e.g. "xhigh", "extra", "Extra High", "超高" -> "Extra High").
+ */
+export function normalizeEffort(raw) {
+    if (!raw) return null;
+    const s = String(raw).trim().toLowerCase();
+    if (!s) return null;
+    if (s === 'extra high' || s === 'extra' || s === 'xhigh' || s === 'max' || s === '超高' || s === '极限') return 'Extra High';
+    if (s === 'high' || s === '高') return 'High';
+    if (s === 'medium' || s === 'med' || s === 'mid' || s === '中') return 'Medium';
+    if (s === 'low' || s === '低') return 'Low';
+    return raw.trim();
+}
+
+/**
+ * Parse a combined Antigravity model label such as:
+ * - "Gemini Neon High"
+ * - "Gemini Neon (Extra High)"
+ * - "Gemini Neon High. Applies to /btw..."
+ * - "Orchestrator (Gemini Neon)" / "Orchestrator"
+ * into `{ clean, baseModel, effort }`.
+ */
+export function parseModelAndEffort(rawModel, explicitEffort = null) {
+    const clean = String(rawModel || '')
+        .replace(/\.\s*Applies to.*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const normExplicit = normalizeEffort(explicitEffort);
+    if (!clean || clean === 'Unknown') {
+        return { clean: 'Unknown', baseModel: null, effort: normExplicit };
+    }
+
+    if (/^orchestrator\b/i.test(clean)) {
+        const sub = clean.replace(/^orchestrator\b/i, '').replace(/^\s*[\(\-:·]\s*|\s*[\)]\s*$/g, '').trim();
+        return {
+            clean: sub ? `Orchestrator (${sub})` : 'Orchestrator',
+            baseModel: 'Orchestrator',
+            effort: explicitEffort ? String(explicitEffort).trim() : (sub || null),
+        };
+    }
+
+    // Check trailing parenthetical effort "(Extra High)" / "(XHigh)" / "(High)" / "(Medium)" / "(Low)"
+    const parenMatch = clean.match(/^(.*?)\s*\((extra\s*high|extra|xhigh|high|medium|low|thinking)\)\s*$/i);
+    if (parenMatch) {
+        const base = parenMatch[1].trim();
+        const eff = parenMatch[2].toLowerCase() === 'thinking' ? null : normalizeEffort(parenMatch[2]);
+        return {
+            clean: eff ? `${base} ${eff}` : base,
+            baseModel: base,
+            effort: normExplicit || eff,
+        };
+    }
+
+    // Check trailing space-separated effort: "Gemini Neon Extra High" or "Claude Opus 5.5 Medium"
+    const tailMatch = clean.match(/^(.*?)\s+(extra\s*high|xhigh|high|medium|low)\s*$/i);
+    if (tailMatch) {
+        const base = tailMatch[1].trim();
+        const eff = normalizeEffort(tailMatch[2]);
+        return {
+            clean: `${base} ${eff}`,
+            baseModel: base,
+            effort: normExplicit || eff,
+        };
+    }
+
+    return {
+        clean: normExplicit ? `${clean} ${normExplicit}` : clean,
+        baseModel: clean,
+        effort: normExplicit,
+    };
+}
+
+/**
+ * Get list of available models + structured catalog with per-model reasoning effort options.
+ * Returns: { models: string[], catalog: Array, current: string, currentBaseModel: string|null, currentEffort: string|null }
  */
 export async function getAvailableModels(liveModelNames = []) {
+    const catalog = MODEL_CATALOG.map((item) => ({ ...item, efforts: [...item.efforts], subOptions: [...item.subOptions] }));
     const merged = [...KNOWN_MODELS];
+
     for (const name of liveModelNames || []) {
-        if (name && !merged.some(m => m.toLowerCase() === name.toLowerCase())) {
-            merged.push(name);
+        if (!name) continue;
+        const parsed = parseModelAndEffort(name);
+        if (parsed.clean && parsed.clean !== 'Unknown' && !merged.some(m => m.toLowerCase() === parsed.clean.toLowerCase())) {
+            merged.push(parsed.clean);
+        }
+        if (parsed.baseModel && !catalog.some(c => c.name.toLowerCase() === parsed.baseModel.toLowerCase())) {
+            // Skip aggregate quota bucket names like "Gemini" / "Claude"
+            if (parsed.baseModel.includes(' ') || /orchestrator/i.test(parsed.baseModel)) {
+                const fam = /claude/i.test(parsed.baseModel) ? 'Claude' : (/gemini/i.test(parsed.baseModel) ? 'Gemini' : 'Other');
+                catalog.push({
+                    name: parsed.baseModel,
+                    family: fam,
+                    efforts: ['Low', 'Medium', 'High'],
+                    defaultEffort: parsed.effort || 'Medium',
+                    isNew: false,
+                    isOrchestrator: false,
+                    subOptions: [],
+                });
+            }
         }
     }
 
-    // Get current model/mode from the actual UI
     try {
         const current = await getModelAndMode();
-        if (current.model && current.model !== 'Unknown' && !merged.some(m => m.toLowerCase() === current.model.toLowerCase())) {
-            merged.unshift(current.model);
+        const parsed = parseModelAndEffort(current.model);
+        if (parsed.clean && parsed.clean !== 'Unknown' && !merged.some(m => m.toLowerCase() === parsed.clean.toLowerCase())) {
+            merged.unshift(parsed.clean);
         }
         return {
             models: merged,
-            current: current.model || 'Unknown'
+            catalog,
+            current: parsed.clean || 'Unknown',
+            currentBaseModel: parsed.baseModel,
+            currentEffort: parsed.effort,
+            currentMode: current.mode || 'Unknown',
         };
     } catch (e) {
         return {
             models: merged,
-            current: 'Unknown'
+            catalog,
+            current: 'Unknown',
+            currentBaseModel: null,
+            currentEffort: null,
+            currentMode: 'Unknown',
         };
     }
 }
 
 /**
- * Set the active model by clicking dropdown and selecting option
- * Searches through all execution contexts (including webviews)
+ * Set the active model AND optional reasoning effort level by driving Antigravity's
+ * native model selector menu (`[data-testid="model-selector-effort-group-row"]` +
+ * effort submenu `[data-testid="model-selector-effort-option"]`), with fallback for
+ * legacy IDE dropdowns.
  */
-export async function setModel(modelName) {
+export async function setModel(modelName, explicitEffort = null) {
     const target = await findEditorTarget();
     if (!target) throw new Error('No editor target found');
+
+    const parsed = parseModelAndEffort(modelName, explicitEffort);
+    const targetBase = (parsed.baseModel || modelName || '').trim();
+    const targetEffort = parsed.effort || null;
 
     return new Promise(async (resolve) => {
         const { default: WebSocket } = await import('ws');
@@ -1379,7 +1540,7 @@ export async function setModel(modelName) {
                     pending.delete(id);
                     rej(new Error('Timeout'));
                 }
-            }, 5000);
+            }, 7000);
         });
 
         ws.on('message', (msg) => {
@@ -1399,172 +1560,185 @@ export async function setModel(modelName) {
         ws.on('open', async () => {
             try {
                 await call('Runtime.enable', {});
-                await new Promise(r => setTimeout(r, 500));
+                await new Promise(r => setTimeout(r, 400));
 
-                const SCRIPT = `
-                    (async function() {
-                        const targetModel = ${JSON.stringify(modelName)}.toLowerCase();
-                        console.log('[MobileSetModel] Target:', targetModel);
-                        
-                        // Check if this context has the model selector (look for cascade)
-                        // If we can't find cascade-related elements, this might be the wrong context, 
-                        // but we should still try to find the model button just in case.
-                        
-                        // Priority 1: Antigravity 2.x durable ARIA selector
-                        let modelButton = document.querySelector('[aria-label^="Select model, current:"]');
+                async function selectInDom(rawModelName, reqBase, reqEffort) {
+                    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                    const targetModel = norm(rawModelName);
+                    const baseLower = norm(reqBase);
+                    const effortLower = norm(reqEffort);
+                    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+                    const closeMenus = async () => {
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                        await sleep(80);
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    };
+                    const readCurrentButton = (btn) => {
+                        const rawAria = (btn.getAttribute('aria-label') || '').replace('Select model, current:', '').trim();
+                        const cleanAria = rawAria.replace(/\.\s*Applies to.*$/i, '').trim();
+                        return ((btn.innerText || '').trim().replace(/\s+/g, ' ')) || cleanAria;
+                    };
+
+                    // Priority 1: Antigravity 2.x durable ARIA selector
+                    let modelButton = document.querySelector('[aria-label^="Select model, current:"]')
+                        || document.querySelector('[aria-label^="Select model"]');
+
+                    const modelKeywords = ['gemini', 'claude', 'gpt', 'opus', 'sonnet', 'flash', 'neon', 'carbon', 'helium', 'hydrogen', 'argon', 'orchestrator', 'model'];
+                    if (!modelButton) {
                         const allElements = document.querySelectorAll('button, div[role="button"], p, span');
-                        
-                        // Common model keywords to identify the button & dropdown options
-                        const modelKeywords = ['gemini', 'claude', 'gpt', 'opus', 'sonnet', 'flash', 'neon', 'carbon', 'helium', 'hydrogen', 'argon', 'orchestrator', 'model'];
-                        
-                        if (!modelButton) {
-                            for (const el of allElements) {
-                                const text = (el.innerText || '').trim().toLowerCase();
-                                // Skip if too short or too long
-                                if (text.length < 3 || text.length > 60) continue;
-                                
-                                if (modelKeywords.some(k => text.includes(k))) {
-                                    const clickable = el.closest('button') || el.closest('[role="button"]') || el;
-                                    modelButton = clickable;
-                                    console.log('[MobileSetModel] Found model button:', text);
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        if (!modelButton) {
-                            console.log('[MobileSetModel] Model button not found');
-                            return { found: true, success: false, error: 'Model button not found' };
-                        }
-                        
-                        // Click to open dropdown
-                        console.log('[MobileSetModel] Clicking model button...');
-                        modelButton.click();
-                        
-                        // Wait for dropdown to appear - increased to ensure render
-                        await new Promise(r => setTimeout(r, 600));
-                        
-                        // Try to find the option in the dropdown
-                        // The actual clickable items have cursor-pointer class
-                        
-                        // Collect all potential items first
-                        let candidates = [];
-                        
-                        // Helper to get normalized text
-                        const getNorm = (el) => (el.innerText || el.textContent || '').trim().toLowerCase();
-
-                        // First, look for elements with cursor-pointer (the actual clickable items)
-                        const cursorPointerItems = document.querySelectorAll('[class*="cursor-pointer"]');
-                        console.log('[MobileSetModel] Found', cursorPointerItems.length, 'cursor-pointer elements');
-                        
-                        for (const item of cursorPointerItems) {
-                            const text = getNorm(item);
-                            // Look for model name patterns in the text
-                            if (text.length > 3 && text.length < 100 && 
-                                modelKeywords.some(k => text.includes(k))) {
-                                candidates.push({ el: item, text });
-                                console.log('[MobileSetModel] Cursor-pointer candidate:', text.substring(0, 50));
-                            }
-                        }
-                        
-                        // If no cursor-pointer items found with model keywords, fall back to role-based selectors
-                        if (candidates.length === 0) {
-                            const menuSelectors = [
-                                '[role="listbox"] [role="option"]',
-                                '[role="menu"] [role="menuitem"]',
-                                '.monaco-list-row',
-                                '.action-item'
-                            ];
-                            
-                            for (const sel of menuSelectors) {
-                                const items = document.querySelectorAll(sel);
-                                for (const item of items) {
-                                    const text = getNorm(item);
-                                    if (text.length > 3 && text.length < 80) {
-                                      if (!candidates.some(c => c.el === item)) {
-                                          candidates.push({ el: item, text });
-                                      }
-                                    }
-                                }
-                                if (candidates.length > 0) break; 
-                            }
-                        }
-                        
-                        console.log('[MobileSetModel] Total candidates:', candidates.length);
-
-                        console.log('[MobileSetModel] Found', candidates.length, 'candidates:', candidates.slice(0, 10).map(c => c.text));
-
-                        // Now find the best candidate
-                        let bestMatch = null;
-                        
-                        // targetModel e.g. "Claude Sonnet 4.6"
-                        // Split by non-alphanumeric to handle punctuation differences
-                        const targetParts = targetModel.split(/[^a-z0-9]+/i).filter(p => p.length > 1);
-                        console.log('[MobileSetModel] Target parts:', targetParts);
-                        
-                        for (const cand of candidates) {
-                            const candText = cand.text;
-                            
-                            // Check 1: Exact match?
-                            if (candText === targetModel) {
-                                bestMatch = cand.el;
-                                console.log('[MobileSetModel] Exact match found!');
+                        for (const el of allElements) {
+                            const text = norm(el.innerText);
+                            if (text.length < 3 || text.length > 60) continue;
+                            if (modelKeywords.some(k => text.includes(k))) {
+                                modelButton = el.closest('button') || el.closest('[role="button"]') || el;
                                 break;
                             }
-                            
-                            // Check 2: Contains all parts?
-                            // e.g. target="Claude Sonnet 4.6", cand="claude 3.5 sonnet" -> matches "claude", "sonnet"
-                            // We need to be careful not to match "gemini pro" against "gemini flash"
-                            
-                            const allPartsMatch = targetParts.every(part => candText.includes(part));
-                            
-                            if (allPartsMatch) {
-                                bestMatch = cand.el;
-                                console.log('[MobileSetModel] All parts match:', candText);
-                                break;
-                            }
-                            
-                            // Check 3: Relaxed match
-                            // If we match the first word (Model Family) AND at least one other significant word
-                            if (targetParts.length >= 2) {
-                                if (candText.includes(targetParts[0])) {
-                                    // Check for other parts
-                                    let matchCount = 0;
-                                    for (let i = 1; i < targetParts.length; i++) {
-                                        if (candText.includes(targetParts[i])) matchCount++;
-                                    }
-                                    
-                                    // If we matched Family + >50% of variant words
-                                    if (matchCount >= (targetParts.length - 1) / 2) {
-                                        bestMatch = cand.el;
-                                        console.log('[MobileSetModel] Relaxed match:', candText);
+                        }
+                    }
+
+                    if (!modelButton) {
+                        return { found: false, success: false, error: 'Model button not found' };
+                    }
+
+                    modelButton.click();
+                    await sleep(380);
+
+                    const mainMenu = document.querySelector('[role="menu"]');
+                    if (mainMenu) {
+                        // Path A: Orchestrator row (with optional sub-model choice)
+                        if (baseLower === 'orchestrator') {
+                            const orchRow = [...mainMenu.querySelectorAll('[role="menuitem"]')].find(
+                                (it) => it.querySelector('[data-testid="model-selector-orchestrator-model"]') || /^orchestrator\b/i.test((it.innerText || '').trim())
+                            );
+                            if (orchRow) {
+                                if (effortLower) {
+                                    const rect = orchRow.getBoundingClientRect();
+                                    const cx = rect.left + rect.width / 2;
+                                    const cy = rect.top + rect.height / 2;
+                                    orchRow.focus();
+                                    orchRow.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: cx, clientY: cy, pointerType: 'mouse' }));
+                                    orchRow.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, pointerType: 'mouse' }));
+                                    orchRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cx, clientY: cy }));
+                                    orchRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }));
+                                    await sleep(320);
+
+                                    const menus = [...document.querySelectorAll('[role="menu"]')];
+                                    const subMenu = menus.length > 1 ? menus[menus.length - 1] : null;
+                                    if (subMenu) {
+                                        const subRows = [...subMenu.querySelectorAll('[data-testid="orchestrator-picker-row"], [role="menuitem"], [role="menuitemradio"]')];
+                                        const match = subRows.find(r => norm(r.innerText) === effortLower)
+                                            || subRows.find(r => norm(r.innerText).includes(effortLower));
+                                        if (match) {
+                                            match.click();
+                                            await sleep(250);
+                                            return { found: true, success: true, selected: readCurrentButton(modelButton), baseModel: 'Orchestrator', effort: reqEffort };
+                                        }
                                     }
                                 }
+                                orchRow.click();
+                                await sleep(250);
+                                return { found: true, success: true, selected: readCurrentButton(modelButton), baseModel: 'Orchestrator', effort: null };
                             }
                         }
-                        
-                        if (bestMatch) {
-                             console.log('[MobileSetModel] Clicking:', bestMatch.innerText);
-                             const debugInfo = {
-                                 tagName: bestMatch.tagName,
-                                 className: bestMatch.className,
-                                 outerHTML: bestMatch.outerHTML.substring(0, 200)
-                             };
-                             bestMatch.scrollIntoView({block: 'center', inline: 'center'});
-                             await new Promise(r => setTimeout(r, 100)); // Wait for scroll
-                             bestMatch.click();
-                             return { found: true, success: true, selected: bestMatch.innerText, debug: debugInfo };
-                        }
-                        
-                        console.log('[MobileSetModel] No match found!');
-                        
-                        // Try pressing Escape to close dropdown if we failed
-                        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                        return { found: true, success: false, error: 'Model option not found' };
-                    })()
-                `;
 
-                // Search all execution contexts for the model selector
+                        // Path B: Antigravity 2.42+ Effort-Group Rows (`[data-testid="model-selector-effort-group-row"]`)
+                        const effortRows = [...mainMenu.querySelectorAll('[data-testid="model-selector-effort-group-row"], [role="menuitem"][data-model-base]')];
+                        if (effortRows.length > 0) {
+                            let row = effortRows.find(r => norm(r.getAttribute('data-model-base')) === baseLower)
+                                || effortRows.find(r => norm(r.getAttribute('data-model-base')).includes(baseLower) || baseLower.includes(norm(r.getAttribute('data-model-base'))));
+
+                            if (row) {
+                                const resolvedBase = row.getAttribute('data-model-base') || reqBase;
+                                if (effortLower) {
+                                    const rect = row.getBoundingClientRect();
+                                    const cx = rect.left + rect.width / 2;
+                                    const cy = rect.top + rect.height / 2;
+                                    row.focus();
+                                    row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: cx, clientY: cy, pointerType: 'mouse' }));
+                                    row.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cx, clientY: cy, pointerType: 'mouse' }));
+                                    row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, pointerType: 'mouse' }));
+                                    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cx, clientY: cy }));
+                                    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }));
+                                    await sleep(320);
+
+                                    const menus = [...document.querySelectorAll('[role="menu"]')];
+                                    const subMenu = menus.length > 1 ? menus[menus.length - 1] : null;
+                                    if (subMenu) {
+                                        const opts = [...subMenu.querySelectorAll('[data-testid="model-selector-effort-option"], [role="menuitemradio"], [role="menuitem"]')];
+                                        const opt = opts.find(o => norm(o.innerText) === effortLower)
+                                            || opts.find(o => effortLower === 'extra high' && /extra|xhigh/i.test(norm(o.innerText)))
+                                            || opts.find(o => norm(o.innerText).includes(effortLower));
+                                        if (opt) {
+                                            const chosenEffort = (opt.innerText || '').trim().replace(/\s+/g, ' ');
+                                            opt.click();
+                                            await sleep(260);
+                                            return {
+                                                found: true,
+                                                success: true,
+                                                selected: readCurrentButton(modelButton) || `${resolvedBase} ${chosenEffort}`,
+                                                baseModel: resolvedBase,
+                                                effort: chosenEffort,
+                                            };
+                                        }
+                                        // Requested effort not offered by this model (e.g. Extra High on Claude) -> pick highest available
+                                        if (effortLower === 'extra high' && opts.length > 0) {
+                                            const fallbackOpt = opts[opts.length - 1];
+                                            const chosenEffort = (fallbackOpt.innerText || '').trim().replace(/\s+/g, ' ');
+                                            fallbackOpt.click();
+                                            await sleep(260);
+                                            return {
+                                                found: true,
+                                                success: true,
+                                                selected: readCurrentButton(modelButton) || `${resolvedBase} ${chosenEffort}`,
+                                                baseModel: resolvedBase,
+                                                effort: chosenEffort,
+                                            };
+                                        }
+                                    }
+                                }
+                                // Click the base row directly (uses its remembered default effort)
+                                row.click();
+                                await sleep(260);
+                                return {
+                                    found: true,
+                                    success: true,
+                                    selected: readCurrentButton(modelButton) || resolvedBase,
+                                    baseModel: resolvedBase,
+                                    effort: reqEffort || null,
+                                };
+                            }
+                        }
+                    }
+
+                    // Path C: Legacy dropdown fallback (older IDE / Cascade panels)
+                    let candidates = [];
+                    const cursorPointerItems = document.querySelectorAll('[class*="cursor-pointer"], [role="listbox"] [role="option"], [role="menu"] [role="menuitem"], .monaco-list-row');
+                    for (const item of cursorPointerItems) {
+                        const text = norm(item.innerText || item.textContent);
+                        if (text.length > 3 && text.length < 100 && modelKeywords.some(k => text.includes(k))) {
+                            if (!candidates.some(c => c.el === item)) candidates.push({ el: item, text });
+                        }
+                    }
+                    const targetParts = targetModel.split(/[^a-z0-9]+/i).filter(p => p.length > 1);
+                    let bestMatch = null;
+                    for (const cand of candidates) {
+                        if (cand.text === targetModel) { bestMatch = cand.el; break; }
+                        if (targetParts.length > 0 && targetParts.every(p => cand.text.includes(p))) { bestMatch = cand.el; break; }
+                    }
+                    if (bestMatch) {
+                        bestMatch.scrollIntoView({ block: 'center', inline: 'center' });
+                        await sleep(100);
+                        bestMatch.click();
+                        await sleep(250);
+                        return { found: true, success: true, selected: readCurrentButton(modelButton) || bestMatch.innerText.trim(), baseModel: reqBase, effort: reqEffort };
+                    }
+
+                    await closeMenus();
+                    return { found: true, success: false, error: 'Model option not found' };
+                }
+
+                const SCRIPT = `(${selectInDom.toString()})(${JSON.stringify(modelName)}, ${JSON.stringify(targetBase)}, ${JSON.stringify(targetEffort)})`;
+
                 for (const ctx of contexts) {
                     try {
                         const result = await call('Runtime.evaluate', {
@@ -1576,7 +1750,14 @@ export async function setModel(modelName) {
 
                         if (result.result?.value?.found) {
                             ws.close();
-                            resolve(result.result.value);
+                            const val = result.result.value;
+                            const p = parseModelAndEffort(val.selected || `${val.baseModel || targetBase} ${val.effort || ''}`);
+                            resolve({
+                                ...val,
+                                selected: p.clean !== 'Unknown' ? p.clean : val.selected,
+                                baseModel: val.baseModel || p.baseModel,
+                                effort: val.effort || p.effort,
+                            });
                             return;
                         }
                     } catch (e) { }

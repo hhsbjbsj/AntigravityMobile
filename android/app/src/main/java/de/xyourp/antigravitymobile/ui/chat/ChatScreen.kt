@@ -2,6 +2,7 @@ package de.xyourp.antigravitymobile.ui.chat
 
 import android.text.method.LinkMovementMethod
 import android.widget.TextView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -29,11 +31,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,8 +57,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +73,9 @@ import de.xyourp.antigravitymobile.net.AskPrompt
 import de.xyourp.antigravitymobile.net.DashboardResponse
 import de.xyourp.antigravitymobile.net.StructuredMessage
 import de.xyourp.antigravitymobile.ui.components.EmptyState
+import de.xyourp.antigravitymobile.ui.effortAccentColor
+import de.xyourp.antigravitymobile.ui.effortLevelIndex
+import de.xyourp.antigravitymobile.ui.effortShortZh
 import de.xyourp.antigravitymobile.ui.theme.AcceptGreen
 import de.xyourp.antigravitymobile.ui.theme.GitModifiedAmber
 import de.xyourp.antigravitymobile.ui.theme.RejectRed
@@ -77,20 +86,30 @@ fun ChatScreen(
     vm: ChatViewModel,
     dashboard: DashboardResponse? = null,
     changedFileCount: Int = 0,
+    currentModel: String? = null,
+    currentBaseModel: String? = null,
+    currentEffort: String? = null,
+    onOpenModelPicker: () -> Unit = {},
     onOpenChanges: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val effectiveModelLabel = remember(currentModel, state.chat.model) {
+        (currentModel?.takeIf { it.isNotBlank() && it != "Unknown" } ?: state.chat.model)
+            .replace(Regex("\\.\\s*Applies to.*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
             ChatTopBar(
                 title = state.chat.title.ifBlank { "智能体" },
-                model = state.chat.model,
+                model = effectiveModelLabel,
                 hideCot = state.hideCot,
                 hydrating = state.hydrating,
                 changedFileCount = changedFileCount,
+                onOpenModelPicker = onOpenModelPicker,
                 onOpenChanges = onOpenChanges,
                 onLoadFullHistory = vm::loadFullHistory,
                 onToggleCot = vm::toggleCot,
@@ -123,7 +142,13 @@ fun ChatScreen(
                 LiveMetricsStrip(dashboard = dash, onClick = onOpenDashboard)
             }
 
-            ChatInputBar(sending = state.sending, onSend = vm::send)
+            ChatInputBar(
+                sending = state.sending,
+                modelLabel = currentBaseModel?.takeIf { it.isNotBlank() } ?: effectiveModelLabel,
+                effortLabel = currentEffort,
+                onOpenModelPicker = onOpenModelPicker,
+                onSend = vm::send,
+            )
         }
 
         state.openArtifact?.let { art ->
@@ -206,6 +231,7 @@ private fun ChatTopBar(
     hideCot: Boolean,
     hydrating: Boolean,
     changedFileCount: Int,
+    onOpenModelPicker: () -> Unit,
     onOpenChanges: () -> Unit,
     onLoadFullHistory: () -> Unit,
     onToggleCot: () -> Unit,
@@ -219,9 +245,27 @@ private fun ChatTopBar(
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (model.isNotBlank()) {
-                    Text(model, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onOpenModelPicker() }
+                        .padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        model.ifBlank { "点击选择模型与推理强度" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "切换模型",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             if (changedFileCount > 0) {
@@ -628,28 +672,107 @@ private fun ConversationSheet(
 }
 
 @Composable
-private fun ChatInputBar(sending: Boolean, onSend: (String) -> Unit) {
+private fun ChatInputBar(
+    sending: Boolean,
+    modelLabel: String,
+    effortLabel: String?,
+    onOpenModelPicker: () -> Unit,
+    onSend: (String) -> Unit,
+) {
     var text by remember { mutableStateOf("") }
+    val effColor = effortAccentColor(effortLabel)
+    val effShort = effortShortZh(effortLabel)
+    val effDots = effortLevelIndex(effortLabel)
+
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("发送消息给智能体…") },
-                shape = RoundedCornerShape(20.dp),
-                maxLines = 5,
-            )
-            Spacer(Modifier.width(8.dp))
-            val canSend = text.isNotBlank() && !sending
-            IconButton(onClick = { if (canSend) { onSend(text); text = "" } }, enabled = canSend) {
-                if (sending) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            // GPT-style Model & Reasoning Effort quick pill right above composer
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = onOpenModelPicker,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, effColor.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = effColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            modelLabel.ifBlank { "选择模型" },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (effShort.isNotBlank()) {
+                            Text(
+                                "·",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                effShort,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = effColor,
+                            )
+                            if (effDots > 0) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    for (i in 1..4) {
+                                        Box(
+                                            Modifier
+                                                .size(4.5.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (i <= effDots) effColor else MaterialTheme.colorScheme.outlineVariant,
+                                                ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "调节模型与推理强度",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("发送消息给智能体…") },
+                    shape = RoundedCornerShape(20.dp),
+                    maxLines = 5,
+                )
+                Spacer(Modifier.width(8.dp))
+                val canSend = text.isNotBlank() && !sending
+                IconButton(onClick = { if (canSend) { onSend(text); text = "" } }, enabled = canSend) {
+                    if (sending) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }

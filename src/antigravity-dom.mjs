@@ -388,7 +388,11 @@ function buildSharedHelpers(sel) {
 
         let model = '';
         const ml = document.querySelector('[aria-label^="' + SEL.modelLabelPrefix + '"]');
-        if (ml) model = (ml.getAttribute('aria-label') || '').replace(SEL.modelLabelPrefix, '').trim();
+        if (ml) {
+            const rawAria = (ml.getAttribute('aria-label') || '').replace(SEL.modelLabelPrefix, '').trim();
+            const cleanAria = rawAria.replace(/\.\s*Applies to.*$/i, '').trim();
+            model = ((ml.innerText || '').trim().replace(/\s+/g, ' ')) || cleanAria;
+        }
 
         return { prompt, artifact, model };
     }

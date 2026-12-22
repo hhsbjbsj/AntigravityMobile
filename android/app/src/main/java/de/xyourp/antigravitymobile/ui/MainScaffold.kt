@@ -217,6 +217,13 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     vm = chatVm,
                     dashboard = session.dashboard,
                     changedFileCount = git.status.files.size,
+                    currentModel = session.currentModel,
+                    currentBaseModel = session.currentBaseModel,
+                    currentEffort = session.currentEffort,
+                    onOpenModelPicker = {
+                        sessionVm.loadModels()
+                        showModelSheet = true
+                    },
                     onOpenChanges = {
                         gitVm.refresh()
                         showChangesSheet = true
@@ -288,10 +295,18 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
 
     if (showModelSheet) {
         ModelPickerSheet(
+            catalog = session.modelCatalog,
             models = session.models,
-            current = session.currentModel,
+            currentModel = session.currentModel,
+            currentBaseModel = session.currentBaseModel,
+            currentEffort = session.currentEffort,
             loading = session.modelsLoading,
-            onSelect = { sessionVm.selectModel(it); showModelSheet = false },
+            switching = session.modelSwitching,
+            onRefresh = { sessionVm.loadModels() },
+            onSelect = { model, effort ->
+                sessionVm.selectModel(model, effort)
+                showModelSheet = false
+            },
             onDismiss = { showModelSheet = false },
         )
     }

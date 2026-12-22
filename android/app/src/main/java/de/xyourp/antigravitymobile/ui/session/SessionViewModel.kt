@@ -9,6 +9,7 @@ import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.ApprovalsResponse
 import de.xyourp.antigravitymobile.net.CdpSource
 import de.xyourp.antigravitymobile.net.DashboardResponse
+import de.xyourp.antigravitymobile.net.ModelCatalogItem
 import de.xyourp.antigravitymobile.net.QuotaResponse
 import de.xyourp.antigravitymobile.net.Repo
 import kotlinx.coroutines.delay
@@ -32,9 +33,13 @@ enum class AgentStatus(val label: String) {
 data class SessionState(
     val workspaceName: String? = null,
     val models: List<String> = emptyList(),
+    val modelCatalog: List<ModelCatalogItem> = emptyList(),
     val currentModel: String? = null,
+    val currentBaseModel: String? = null,
+    val currentEffort: String? = null,
     val currentMode: String? = null,
     val modelsLoading: Boolean = false,
+    val modelSwitching: Boolean = false,
     val agentStatus: AgentStatus = AgentStatus.Idle,
     val pendingApproval: ApprovalsResponse? = null,
     val respondingApproval: Boolean = false,
@@ -258,11 +263,18 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
             _state.value = _state.value.copy(modelsLoading = true)
             runCatching { repo.api.models() }
                 .onSuccess { r ->
-                    val current = r.currentModel?.takeIf { it.isNotBlank() && it != "Unknown" }
+                    val rawCurrent = r.currentModel
+                        ?.replace(Regex("\\.\\s*Applies to.*$", RegexOption.IGNORE_CASE), "")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() && it != "Unknown" }
                         ?: _state.value.currentModel
+                    val (fallbackBase, fallbackEffort) = parseModelLabel(rawCurrent)
                     _state.value = _state.value.copy(
                         models = r.models,
-                        currentModel = current,
+                        modelCatalog = if (r.catalog.isNotEmpty()) r.catalog else _state.value.modelCatalog,
+                        currentModel = rawCurrent,
+                        currentBaseModel = r.currentBaseModel?.takeIf { it.isNotBlank() } ?: fallbackBase ?: _state.value.currentBaseModel,
+                        currentEffort = r.currentEffort?.takeIf { it.isNotBlank() } ?: fallbackEffort ?: _state.value.currentEffort,
                         currentMode = r.currentMode?.takeIf { it != "Unknown" } ?: _state.value.currentMode,
                         modelsLoading = false,
                     )
@@ -271,15 +283,90 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
-    fun selectModel(model: String) {
-        // Optimistic update + persist.
-        _state.value = _state.value.copy(currentModel = model)
-        viewModelScope.launch {
-            repo.saveSelectedModel(model)
-            runCatching { repo.api.setModel(model) }.onSuccess { res ->
-                res.selected?.let { _state.value = _state.value.copy(currentModel = it) }
-            }
+    fun selectModel(model: String, effort: String? = null) {
+        val cleanEffort = effort?.takeIf { it.isNotBlank() }
+        val display = if (cleanEffort != null && !model.equals("Orchestrator", ignoreCase = true)) {
+            "$model $cleanEffort"
+        } else if (cleanEffort != null) {
+            "Orchestrator ($cleanEffort)"
+        } else {
+            model
         }
+        // Optimistic update + persist.
+        _state.value = _state.value.copy(
+            currentModel = display,
+            currentBaseModel = model,
+            currentEffort = cleanEffort,
+            modelSwitching = true,
+        )
+        viewModelScope.launch {
+            repo.saveSelectedModel(display)
+            runCatching { repo.api.setModel(model, cleanEffort) }
+                .onSuccess { res ->
+                    if (res.success) {
+                        val sel = res.selected?.takeIf { it.isNotBlank() } ?: display
+                        val (pb, pe) = parseModelLabel(sel)
+                        val finalBase = res.baseModel?.takeIf { it.isNotBlank() } ?: pb ?: model
+                        val finalEffort = res.effort?.takeIf { it.isNotBlank() } ?: pe ?: cleanEffort
+                        _state.value = _state.value.copy(
+                            currentModel = sel,
+                            currentBaseModel = finalBase,
+                            currentEffort = finalEffort,
+                            modelSwitching = false,
+                        )
+                        val effortLabel = when (finalEffort?.lowercase()) {
+                            "low" -> "低"
+                            "medium" -> "中"
+                            "high" -> "高"
+                            "extra high", "xhigh", "extra" -> "超高"
+                            else -> finalEffort
+                        }
+                        val toast = if (!effortLabel.isNullOrBlank()) "已切换至 $finalBase · $effortLabel" else "已切换至 $finalBase"
+                        _messages.tryEmit(toast)
+                    } else {
+                        _state.value = _state.value.copy(modelSwitching = false)
+                        _messages.tryEmit("切换模型失败：${res.error ?: "请确认 Antigravity 窗口已打开"}")
+                        loadModels()
+                    }
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(modelSwitching = false)
+                    _messages.tryEmit("切换模型失败，请检查网络连接")
+                    loadModels()
+                }
+        }
+    }
+
+    private fun parseModelLabel(raw: String?): Pair<String?, String?> {
+        if (raw.isNullOrBlank()) return null to null
+        val clean = raw.replace(Regex("\\.\\s*Applies to.*$", RegexOption.IGNORE_CASE), "").trim()
+        if (clean.startsWith("Orchestrator", ignoreCase = true)) {
+            val sub = clean.removePrefix("Orchestrator").trim().trim('(', ')', '-', ':', '·').trim()
+            return "Orchestrator" to sub.ifBlank { null }
+        }
+        val tail = Regex("^(.*?)\\s+(Extra\\s+High|XHigh|High|Medium|Low)$", RegexOption.IGNORE_CASE).find(clean)
+        if (tail != null) {
+            val eff = when (tail.groupValues[2].lowercase().replace(Regex("\\s+"), " ")) {
+                "extra high", "xhigh" -> "Extra High"
+                "high" -> "High"
+                "medium" -> "Medium"
+                "low" -> "Low"
+                else -> tail.groupValues[2]
+            }
+            return tail.groupValues[1].trim() to eff
+        }
+        val paren = Regex("^(.*?)\\s*\\((Extra\\s+High|Extra|XHigh|High|Medium|Low)\\)$", RegexOption.IGNORE_CASE).find(clean)
+        if (paren != null) {
+            val eff = when (paren.groupValues[2].lowercase().replace(Regex("\\s+"), " ")) {
+                "extra high", "extra", "xhigh" -> "Extra High"
+                "high" -> "High"
+                "medium" -> "Medium"
+                "low" -> "Low"
+                else -> paren.groupValues[2]
+            }
+            return paren.groupValues[1].trim() to eff
+        }
+        return clean to null
     }
 
     private fun pollAgentStatus() {
