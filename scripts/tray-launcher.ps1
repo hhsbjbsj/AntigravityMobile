@@ -1,4 +1,4 @@
-﻿# Antigravity Mobile — Windows System Tray Host (Zero Black Window + Optional UAC Elevation!)
+﻿# Antigravity Mobile — Windows System Tray Host (Zero Black Window + Standard UAC Elevation)
 # Launches desktop-helper.exe + Node bridge silently in the background and provides
 # a Windows system tray icon with QR Connect, Admin, Elevation Toggle, Restart, Auto-Start, and Exit.
 
@@ -13,6 +13,16 @@ Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'SilentlyContinue'
 $env:MOBILE_SKIP_AUTH_PROMPT = '1'
 Set-Location $ProjectDir
+
+$script:LogFile = Join-Path $ProjectDir 'data\tray.log'
+function Write-TrayLog([string]$msg) {
+    try {
+        $dir = Split-Path -Parent $script:LogFile
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        Add-Content -Path $script:LogFile -Value "[$ts] $msg" -Encoding UTF8
+    } catch {}
+}
 
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -31,39 +41,50 @@ function Ensure-AntigravityRunning {
     }
 }
 
+function Test-Port5000Listening {
+    $c = Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue
+    return ($null -ne $c)
+}
+
 $script:IsAdmin = Test-IsAdmin
+Write-TrayLog "Starting tray-launcher (IsAdmin=$($script:IsAdmin), NoElevate=$NoElevate, ProjectDir=$ProjectDir)"
 
 # Request standard Windows UAC elevation on manual launch so desktop-helper.exe can control
 # Administrator-elevated windows (e.g. game launchers like miHoYo Launcher, Task Manager, installers).
 # If the user declines UAC or -NoElevate is passed (e.g. logon auto-start), gracefully run in standard mode.
 if (-not $script:IsAdmin -and -not $NoElevate) {
     Ensure-AntigravityRunning
-    $argList = @(
-        '-NoProfile',
-        '-ExecutionPolicy', 'Bypass',
-        '-WindowStyle', 'Hidden',
-        '-File', "`"$PSCommandPath`"",
-        '-ProjectDir', "`"$ProjectDir`"",
-        '-NoElevate'
-    )
+    $argStr = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -ProjectDir `"$ProjectDir`" -NoElevate"
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        Write-TrayLog "Requesting UAC elevation..."
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argStr -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
         exit 0
     } catch {
-        # User declined UAC — continue in standard user mode cleanly
+        Write-TrayLog "UAC declined or unavailable ($($_.Exception.Message)); continuing in standard mode."
     }
 }
 
-# Single-instance mutex so double-clicking twice doesn't spawn duplicate tray icons
+# Single-instance mutex (Local\ works across same-session elevated & standard launches safely)
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Global\AntigravityMobileTrayMutex', [ref]$createdNew)
+$mutex = $null
+try {
+    $mutex = New-Object System.Threading.Mutex($true, 'Local\AntigravityMobileTrayMutex', [ref]$createdNew)
+} catch {
+    # Another elevated instance holds the mutex — check if port 5000 is actually up
+    $createdNew = $false
+}
 if (-not $createdNew) {
-    Start-Process 'http://localhost:5000/connect'
-    exit 0
+    if (Test-Port5000Listening) {
+        Write-TrayLog "Already running and port 5000 is listening; opening /connect."
+        Start-Process 'http://localhost:5000/connect'
+        exit 0
+    }
+    Write-TrayLog "Mutex busy but port 5000 not listening — continuing to recover service."
 }
 
 # Ensure Node.js and node_modules exist
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Write-TrayLog "ERROR: node not found in PATH"
     [System.Windows.Forms.MessageBox]::Show(
         "未检测到 Node.js，请先安装 Node.js 18+ (https://nodejs.org/) 后重试。",
         "Antigravity Mobile",
@@ -76,6 +97,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 if (-not (Test-Path (Join-Path $ProjectDir 'node_modules'))) {
     $npmProc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', 'npm install --omit=dev' -WorkingDirectory $ProjectDir -Wait -WindowStyle Hidden -PassThru
     if ($npmProc.ExitCode -ne 0) {
+        Write-TrayLog "ERROR: npm install failed with exit code $($npmProc.ExitCode)"
         [System.Windows.Forms.MessageBox]::Show(
             "首次自动安装 Node 依赖失败，请检查网络连接后重试。",
             "Antigravity Mobile",
@@ -103,6 +125,21 @@ function Stop-BridgeServices {
     $script:NodeProc = $null
 }
 
+function Start-NodeFallback {
+    $nodeCmd = (Get-Command node -ErrorAction SilentlyContinue).Source
+    if (-not $nodeCmd) { $nodeCmd = 'node.exe' }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $nodeCmd
+    $psi.Arguments = 'src\http-server.mjs'
+    $psi.WorkingDirectory = $ProjectDir
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    $psi.EnvironmentVariables['MOBILE_SKIP_AUTH_PROMPT'] = '1'
+    $script:NodeProc = [System.Diagnostics.Process]::Start($psi)
+    Write-TrayLog "Started Node bridge directly (PID=$($script:NodeProc.Id))"
+}
+
 function Start-BridgeServices {
     Stop-BridgeServices
     Ensure-AntigravityRunning
@@ -116,17 +153,24 @@ function Start-BridgeServices {
         $psi.CreateNoWindow = $true
         $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
         $psi.EnvironmentVariables['MOBILE_SKIP_AUTH_PROMPT'] = '1'
+        $psi.EnvironmentVariables['MOBILE_NO_WINDOW'] = '1'
         $script:HelperProc = [System.Diagnostics.Process]::Start($psi)
+        Write-TrayLog "Started desktop-helper.exe (PID=$($script:HelperProc.Id), IsAdmin=$($script:IsAdmin))"
+
+        # Wait up to 4 seconds for desktop-helper's supervisor to bring up port 5000; fallback to direct Node if needed
+        $ready = $false
+        for ($i = 0; $i -lt 8; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (Test-Port5000Listening) { $ready = $true; break }
+        }
+        if (-not $ready) {
+            Write-TrayLog "Port 5000 not listening after 4s; launching Node bridge fallback."
+            Start-NodeFallback
+        } else {
+            Write-TrayLog "Port 5000 confirmed listening."
+        }
     } else {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = 'node.exe'
-        $psi.Arguments = 'src\http-server.mjs'
-        $psi.WorkingDirectory = $ProjectDir
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-        $psi.EnvironmentVariables['MOBILE_SKIP_AUTH_PROMPT'] = '1'
-        $script:NodeProc = [System.Diagnostics.Process]::Start($psi)
+        Start-NodeFallback
     }
 }
 
@@ -193,24 +237,19 @@ if ($script:IsAdmin) {
 } else {
     $itemPriv = $menu.Items.Add('🛡️ 提权为管理员模式（解锁米哈游启动器等窗口）')
     $itemPriv.Add_Click({
-        $argList = @(
-            '-NoProfile',
-            '-ExecutionPolicy', 'Bypass',
-            '-WindowStyle', 'Hidden',
-            '-File', "`"$PSCommandPath`"",
-            '-ProjectDir', "`"$ProjectDir`"",
-            '-NoElevate'
-        )
+        $argStr = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -ProjectDir `"$ProjectDir`" -NoElevate"
         try {
             $tray.Visible = $false
             Stop-BridgeServices
-            $mutex.ReleaseMutex()
-            $mutex.Dispose()
-            Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
+            if ($mutex) {
+                try { $mutex.ReleaseMutex() } catch {}
+                try { $mutex.Dispose() } catch {}
+                $mutex = $null
+            }
+            Start-Process -FilePath 'powershell.exe' -ArgumentList $argStr -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
             $tray.Dispose()
             [System.Windows.Forms.Application]::Exit()
         } catch {
-            # User cancelled UAC; restore tray cleanly
             $tray.Visible = $true
             Start-BridgeServices
             $tray.ShowBalloonTip(2500, 'Antigravity Mobile', '已取消提权，继续以普通权限运行。', [System.Windows.Forms.ToolTipIcon]::Info)
@@ -253,7 +292,7 @@ if ($script:IsAdmin) {
 }
 
 [System.Windows.Forms.Application]::Run()
-try {
-    $mutex.ReleaseMutex()
-    $mutex.Dispose()
-} catch {}
+if ($mutex) {
+    try { $mutex.ReleaseMutex() } catch {}
+    try { $mutex.Dispose() } catch {}
+}

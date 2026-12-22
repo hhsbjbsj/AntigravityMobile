@@ -51,15 +51,22 @@ pub async fn supervise_bridge() {
 
     log::info!("supervising Node bridge via {}", bat.display());
 
+    let no_window = std::env::var("MOBILE_NO_WINDOW").ok().as_deref() == Some("1");
     let mut backoff = Duration::from_secs(1);
     loop {
         // `cmd /c <bat>` runs the batch in this console; MOBILE_SUPERVISED skips its pause.
-        let mut child = match Command::new("cmd")
-            .arg("/c")
+        // In tray mode (MOBILE_NO_WINDOW=1), pass CREATE_NO_WINDOW so no stray black CMD pops up.
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/c")
             .arg(&bat)
             .current_dir(&repo_root)
-            .env("MOBILE_SUPERVISED", "1")
-            .spawn()
+            .env("MOBILE_SUPERVISED", "1");
+        #[cfg(windows)]
+        if no_window {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = match cmd.spawn()
         {
             Ok(c) => c,
             Err(e) => {

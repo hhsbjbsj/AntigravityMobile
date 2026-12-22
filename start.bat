@@ -40,7 +40,7 @@ if not errorlevel 1 goto :elevated_ok
 if "%MOBILE_NO_ELEVATE%"=="1" goto :standard_mode
 
 echo [权限] 正在请求 Windows 管理员权限，以便远程操控游戏启动器/任务管理器等高权限窗口...
-powershell -NoProfile -Command "try { Start-Process -FilePath '%~f0' -Verb RunAs -ErrorAction Stop; exit 0 } catch { exit 1 }"
+powershell -NoProfile -Command "try { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','\"\"%~f0\"\"' -WorkingDirectory '%~dp0' -Verb RunAs -ErrorAction Stop; exit 0 } catch { exit 1 }"
 if not errorlevel 1 exit /b 0
 
 :standard_mode
