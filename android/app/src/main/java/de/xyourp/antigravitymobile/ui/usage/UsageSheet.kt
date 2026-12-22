@@ -45,14 +45,14 @@ private data class ProviderUsage(
 
 private fun providerOf(modelName: String): String = when {
     listOf("claude", "opus", "sonnet", "haiku", "anthropic").any { modelName.contains(it, true) } -> "Anthropic"
-    modelName.contains("gemini", true) -> "Gemini"
+    listOf("gemini", "neon", "carbon", "helium", "hydrogen", "argon", "orchestrator").any { modelName.contains(it, true) } -> "Gemini"
     listOf("gpt", "openai", "oss").any { modelName.contains(it, true) } -> "OpenAI"
-    else -> "Other"
+    else -> "其他"
 }
 
 /** Collapse models into one entry per provider (same-provider models share a quota). */
 private fun groupByProvider(models: List<QuotaModelInfo>): List<ProviderUsage> {
-    val order = listOf("Anthropic", "Gemini", "OpenAI", "Other")
+    val order = listOf("Anthropic", "Gemini", "OpenAI", "其他")
     return models.groupBy { providerOf(it.name) }.map { (provider, list) ->
         // Within a provider the quota is shared; take the most-consumed as representative.
         val remaining = list.minOf { it.remainingPercent }.coerceIn(0, 100)
@@ -83,14 +83,14 @@ fun UsageSheet(quota: QuotaResponse?, loading: Boolean, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Usage", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text("配额用量", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
 
             when {
                 loading && quota == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
                 quota?.available != true -> Text(
-                    quota?.error ?: "Usage unavailable. Make sure Antigravity is running.",
+                    quota?.error ?: "无法获取用量，请确认 Antigravity 正在运行。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -99,13 +99,13 @@ fun UsageSheet(quota: QuotaResponse?, loading: Boolean, onDismiss: () -> Unit) {
                     val overallUsed = providers.maxOfOrNull { it.used } ?: 0
 
                     // 1) Overall weekly usage as a bar.
-                    UsageBar(label = "Weekly usage", percentUsed = overallUsed, color = MaterialTheme.colorScheme.primary)
+                    UsageBar(label = "本周总用量", percentUsed = overallUsed, color = MaterialTheme.colorScheme.primary)
 
                     // 2) One card per provider — weekly bar + a single circle.
                     providers.forEach { p -> ProviderCard(p) }
 
                     Text(
-                        "Daily breakdown isn't exposed by the quota API yet — these are the current weekly allowances.",
+                        "配额接口暂未提供按日明细，当前展示为各模型周期配额。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -121,7 +121,7 @@ private fun UsageBar(label: String, percentUsed: Int, color: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("$pct% used", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            Text("已用 $pct%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
         }
         Box(
             Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50))
@@ -151,14 +151,14 @@ private fun ProviderCard(p: ProviderUsage) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        "${p.modelCount} model${if (p.modelCount == 1) "" else "s"}",
+                        "${p.modelCount} 个模型",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                UsageBar(label = "Weekly", percentUsed = p.used, color = statusColor(p.status))
+                UsageBar(label = "本周", percentUsed = p.used, color = statusColor(p.status))
                 if (!p.resetIn.isNullOrBlank()) {
-                    Text("Resets in ${p.resetIn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("重置倒计时：${p.resetIn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

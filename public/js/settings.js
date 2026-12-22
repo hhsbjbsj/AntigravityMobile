@@ -8,15 +8,15 @@
                 const data = await res.json();
                 const el = document.getElementById('cdpStatus');
                 if (data.available) {
-                    el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg> Active';
+                    el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg> 已连接';
                     el.style.color = 'var(--success)';
                 } else {
-                    el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> Offline';
+                    el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> 未连接';
                     el.style.color = 'var(--error)';
                 }
             } catch {
                 const el = document.getElementById('cdpStatus');
-                el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> Error';
+                el.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> 错误';
                 el.style.color = 'var(--error)';
             }
             // Also load quota when settings panel opens
@@ -34,7 +34,7 @@
                 const data = await res.json();
                 const commands = data.commands || [];
                 if (commands.length === 0) {
-                    container.innerHTML = '<div style="color: var(--text-muted); padding: 8px;">No commands configured. Add them in the Admin Panel.</div>';
+                    container.innerHTML = '<div style="color: var(--text-muted); padding: 8px;">尚未配置快捷指令，可在桌面端管理后台中添加。</div>';
                     return;
                 }
                 container.innerHTML = commands.map((cmd, i) => `
@@ -46,7 +46,7 @@
                             <div class="setting-value" id="cmdStatus${i}" style="font-size: 12px;">▶</div>
                         </div>
                     `).join('');
-            } catch (e) { container.innerHTML = '<div style="color: var(--error); padding: 8px;">Failed to load commands</div>'; }
+            } catch (e) { container.innerHTML = '<div style="color: var(--error); padding: 8px;">加载快捷指令失败</div>'; }
         }
 
         async function executeMobileCommand(index, prompt) {
@@ -78,7 +78,7 @@
             container.innerHTML = `
                     <div class="quota-loading">
                         <div class="spinner"></div>
-                        <div style="margin-top: 10px;">Loading quota data...</div>
+                        <div style="margin-top: 10px;">正在加载配额数据...</div>
                     </div>
                 `;
 
@@ -91,7 +91,7 @@
                 container.innerHTML = `
                         <div class="quota-error">
                             <div style="font-size: 32px; opacity: 0.5; margin-bottom: 10px;">⚠️</div>
-                            <div>Failed to load quota data</div>
+                            <div>加载配额数据失败</div>
                             <div style="font-size: 11px; margin-top: 6px; opacity: 0.7;">${e.message}</div>
                         </div>
                     `;
@@ -108,8 +108,8 @@
                 container.innerHTML = `
                         <div class="quota-error">
                             <div style="font-size: 32px; opacity: 0.5; margin-bottom: 10px;">🔌</div>
-                            <div>${data.error || 'No quota data available'}</div>
-                            <div style="font-size: 11px; margin-top: 6px; opacity: 0.7;">Make sure Antigravity is running</div>
+                            <div>${data.error || '暂无可用配额数据'}</div>
+                            <div style="font-size: 11px; margin-top: 6px; opacity: 0.7;">请确保 Antigravity 正在运行并已登录</div>
                         </div>
                     `;
                 return;
@@ -123,8 +123,8 @@
             const weeklyHtml = `
                     <div class="quota-week">
                         <div class="quota-week-row">
-                            <span class="quota-week-label">Weekly usage</span>
-                            <span class="quota-week-value">${weekUsed}% used${w.resetIn ? ` · resets in ${w.resetIn}` : ''}</span>
+                            <span class="quota-week-label">本周期已用</span>
+                            <span class="quota-week-value">已用 ${weekUsed}%${w.resetIn ? ` · ${w.resetIn}后重置` : ''}</span>
                         </div>
                         <div class="quota-week-bar"><span style="width:${weekUsed}%"></span></div>
                     </div>
@@ -155,7 +155,7 @@
                                     </div>
                                     <div class="quota-model-name" title="${model.name}">${displayName}</div>
                                     <div class="quota-reset">
-                                        ${Math.round(used)}% used this week${model.resetIn ? ` · resets ${model.resetIn}` : ''}
+                                        已用 ${Math.round(used)}%${model.resetIn ? ` · ${model.resetIn}后重置` : ''}
                                     </div>
                                     <span class="quota-status-badge ${model.status}">${statusLabel}</span>
                                 </div>
@@ -167,7 +167,7 @@
 
         function formatModelName(name) {
             // Shorten long model names
-            if (!name) return 'Unknown';
+            if (!name) return '未知模型';
             // Remove common prefixes and clean up
             return name
                 .replace(/^MODEL_/, '')
@@ -175,22 +175,22 @@
                 .split(' ')
                 .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
                 .join(' ')
-                .substring(0, 20);
+                .substring(0, 24);
         }
 
         function getStatusLabel(status) {
             const labels = {
-                'healthy': 'Healthy',
-                'warning': 'Warning',
-                'danger': 'Danger',
-                'exhausted': 'Exhausted'
+                'healthy': '充足',
+                'warning': '偏低',
+                'danger': '紧缺',
+                'exhausted': '已耗尽'
             };
-            return labels[status] || status || 'Unknown';
+            return labels[status] || status || '未知';
         }
 
         async function clearAllData() {
             chatMessages = [];
             renderChat();
             await authFetch(`${serverUrl}/api/messages/clear`, { method: 'POST' });
-            showToast('Data cleared', 'success');
+            showToast('数据已清空', 'success');
         }

@@ -56,7 +56,7 @@ class GitViewModel(private val repo: AppRepository) : ViewModel() {
             if (_state.value.status.files.isEmpty()) _state.value = _state.value.copy(loading = true)
             runCatching { repo.api.gitStatus() }
                 .onSuccess { _state.value = _state.value.copy(status = it, loading = false, error = it.error) }
-                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "git failed") }
+                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "获取 Git 状态失败") }
         }
     }
 
@@ -64,7 +64,7 @@ class GitViewModel(private val repo: AppRepository) : ViewModel() {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true)
             runCatching { block() }
-                .onFailure { _state.value = _state.value.copy(message = it.message ?: "Action failed") }
+                .onFailure { _state.value = _state.value.copy(message = it.message ?: "操作失败") }
             _state.value = _state.value.copy(busy = false)
             refresh()
         }
@@ -90,7 +90,7 @@ class GitViewModel(private val repo: AppRepository) : ViewModel() {
             _state.value = _state.value.copy(
                 busy = false,
                 commitText = if (r?.success == true) "" else _state.value.commitText,
-                message = if (r?.success == true) "Committed" else (r?.error ?: "Commit failed"),
+                message = if (r?.success == true) "提交成功" else (r?.error ?: "提交失败"),
             )
             refresh()
         }
@@ -110,7 +110,7 @@ class GitViewModel(private val repo: AppRepository) : ViewModel() {
             val r = runCatching { repo.api.gitCheckout(branch, create) }.getOrNull()
             _state.value = _state.value.copy(
                 busy = false,
-                message = if (r?.success == true) "Switched to $branch" else (r?.error ?: "Checkout failed"),
+                message = if (r?.success == true) "已切换到 $branch" else (r?.error ?: "切换分支失败"),
             )
             refresh()
         }

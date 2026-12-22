@@ -109,7 +109,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 if (e.type == "mouseMoved") {
                     runCatching { send() }
                 } else if (!attempt(send)) {
-                    _errors.tryEmit("Mouse ${if (e.type == "mousePressed") "press" else "release"} didn't reach the PC")
+                    _errors.tryEmit("鼠标${if (e.type == "mousePressed") "按下" else "释放"}未能发送到电脑")
                 }
             }
         }
@@ -120,9 +120,9 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     }
 
     fun scroll(nx: Float, ny: Float, deltaY: Float) = input { repo.api.screenScroll(nx.toDouble(), ny.toDouble(), deltaY.toDouble()) }
-    fun type(text: String) = guarded("Couldn't send text to the PC") { repo.api.screenType(text) }
+    fun type(text: String) = guarded("无法发送文本到电脑") { repo.api.screenType(text) }
     fun key(name: String, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, meta: Boolean = false) =
-        guarded("Couldn't send key to the PC") { repo.api.screenKey(name, ctrl, alt, shift, meta) }
+        guarded("无法发送按键到电脑") { repo.api.screenKey(name, ctrl, alt, shift, meta) }
 
     /**
      * Type [text] then press Enter — the common "send a message to the agent".
@@ -132,11 +132,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     fun submit(text: String) {
         viewModelScope.launch {
             if (!attempt { repo.api.screenType(text) }) {
-                _errors.tryEmit("Couldn't send your message to the PC")
+                _errors.tryEmit("无法将消息发送到电脑")
                 return@launch
             }
             if (!attempt { repo.api.screenKey("Enter") }) {
-                _errors.tryEmit("Message typed, but Enter didn't reach the PC")
+                _errors.tryEmit("文本已输入，但回车键未能发送到电脑")
             }
         }
     }

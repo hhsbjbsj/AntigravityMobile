@@ -5,7 +5,7 @@
         function updateStatus(connected) {
             const pill = document.getElementById('statusPill');
             pill.className = `status-pill ${connected ? 'connected' : 'disconnected'}`;
-            pill.querySelector('span').textContent = connected ? 'Connected' : 'Offline';
+            pill.querySelector('span').textContent = connected ? '已连接' : '已断开';
 
             // Sync topbar status dot
             const topbarDot = document.getElementById('topbarStatusDot');

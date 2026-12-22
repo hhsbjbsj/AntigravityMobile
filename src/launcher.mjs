@@ -16,9 +16,11 @@ import { platform, homedir, networkInterfaces } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+import * as Config from './config.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const CDP_PORT = 9333; // Edge commonly squats 9222; match the helper + bridge config
-const HTTP_PORT = 3001;
+const CDP_PORT = Config.getConfig('devices')?.find(d => d.active)?.cdpPort || 9333; // Edge 常用 9222，默认使用 9333
+const HTTP_PORT = Config.getConfig('server.port') || 5000;
 
 // ============================================================================
 // Antigravity Installation Paths by Platform
@@ -166,31 +168,31 @@ async function waitForCDP(port, timeout = 10000) {
 async function main() {
     console.log(`
 ╔════════════════════════════════════════════════════════╗
-║          ⚡ Antigravity Mobile Launcher                ║
+║          ⚡ Antigravity Mobile 启动器                  ║
 ╠════════════════════════════════════════════════════════╣
-║  One-click setup for mobile streaming + CDP control    ║
+║  一键启动移动端桥接服务 + 开启 Antigravity CDP 调试    ║
 ╚════════════════════════════════════════════════════════╝
     `);
 
     const os = platform();
-    log('💻', `Platform: ${os}`);
+    log('💻', `当前系统: ${os}`);
 
     // ========================================================================
     // Step 1: Start HTTP Server
     // ========================================================================
-    logSection('🌐 Starting HTTP Server');
+    logSection('🌐 启动 HTTP 桥接服务');
 
     const httpServerPath = join(__dirname, 'http-server.mjs');
 
     if (!existsSync(httpServerPath)) {
-        log('❌', `HTTP server not found at: ${httpServerPath}`);
+        log('❌', `未找到 HTTP 服务文件: ${httpServerPath}`);
         process.exit(1);
     }
 
     if (await isPortInUse(HTTP_PORT)) {
-        log('✅', `HTTP server already running on port ${HTTP_PORT}`);
+        log('✅', `HTTP 服务已在端口 ${HTTP_PORT} 运行`);
     } else {
-        log('🚀', 'Starting HTTP server...');
+        log('🚀', '正在启动 HTTP 服务...');
 
         // Use fork for better subprocess handling
         const httpServer = spawn('node', [httpServerPath], {
@@ -205,37 +207,37 @@ async function main() {
         // Wait for server to be ready
         const serverReady = await waitForServer(HTTP_PORT, 8000);
         if (serverReady) {
-            log('✅', `HTTP server started on port ${HTTP_PORT}`);
+            log('✅', `HTTP 服务已启动，端口 ${HTTP_PORT}`);
         } else {
-            log('⚠️', 'HTTP server may still be starting...');
+            log('⚠️', 'HTTP 服务可能仍在启动中...');
         }
     }
 
     // ========================================================================
     // Step 2: Find Antigravity
     // ========================================================================
-    logSection('🔍 Finding Antigravity');
+    logSection('🔍 查找 Antigravity 安装路径');
 
     const antigravityPath = await findAntigravityPath();
 
     if (!antigravityPath) {
-        log('❌', 'Could not find Antigravity installation!');
-        console.log('\nPlease install Antigravity or specify path:');
-        console.log('  ANTIGRAVITY_PATH=/path/to/antigravity node launcher.mjs\n');
+        log('❌', '未能自动找到 Antigravity 安装路径！');
+        console.log('\n请先安装 Antigravity 或手动指定路径:');
+        console.log('  ANTIGRAVITY_PATH=/path/to/antigravity node src/launcher.mjs\n');
         process.exit(1);
     }
 
-    log('✅', `Found: ${antigravityPath}`);
+    log('✅', `已找到: ${antigravityPath}`);
 
     // ========================================================================
     // Step 3: Check if Antigravity already running with CDP
     // ========================================================================
-    logSection('🔌 Checking CDP');
+    logSection('🔌 检查 CDP 远程调试');
 
     const cdpAlreadyRunning = await waitForCDP(CDP_PORT, 2000);
 
     if (cdpAlreadyRunning) {
-        log('✅', `CDP already active on port ${CDP_PORT}`);
+        log('✅', `CDP 调试已在端口 ${CDP_PORT} 激活`);
     } else {
         // Check if Antigravity is already running (without CDP)
         const antigravityRunning = await new Promise((resolve) => {
@@ -248,8 +250,8 @@ async function main() {
         });
 
         if (antigravityRunning) {
-            log('⚠️', 'Antigravity is running but CDP is not active on port 9222');
-            log('📝', 'Closing existing Antigravity and relaunching with CDP...');
+            log('⚠️', `检测到 Antigravity 已运行，但端口 ${CDP_PORT} 未启用 CDP`);
+            log('📝', '正在重启 Antigravity 以启用 CDP 调试模式...');
 
             // Kill existing Antigravity to relaunch with CDP flag
             await new Promise((resolve) => {
@@ -265,9 +267,9 @@ async function main() {
         // ========================================================================
         // Step 4: Launch Antigravity with CDP
         // ========================================================================
-        logSection('🚀 Launching Antigravity');
+        logSection('🚀 启动 Antigravity');
 
-        log('📝', `Starting with --remote-debugging-port=${CDP_PORT}`);
+        log('📝', `启动参数: --remote-debugging-port=${CDP_PORT}`);
 
         const antigravity = spawn(antigravityPath, [`--remote-debugging-port=${CDP_PORT}`], {
             detached: true,
@@ -277,37 +279,37 @@ async function main() {
         antigravity.unref();
 
         // Wait for CDP to be ready
-        log('⏳', 'Waiting for Antigravity to start...');
+        log('⏳', '等待 Antigravity 启动...');
         const cdpReady = await waitForCDP(CDP_PORT, 15000);
 
         if (cdpReady) {
-            log('✅', 'CDP is now active!');
+            log('✅', 'CDP 远程调试已就绪！');
         } else {
-            log('⚠️', 'CDP not responding - Antigravity may need more time');
+            log('⚠️', 'CDP 暂未响应，Antigravity 可能还需要几秒加载');
         }
     }
 
     // ========================================================================
     // Step 5: Final Status
     // ========================================================================
-    logSection('✨ Status Check');
+    logSection('✨ 状态检查');
 
     // Check CDP
     try {
         const res = await fetch(`http://localhost:${CDP_PORT}/json/version`);
         const data = await res.json();
-        log('✅', `CDP: ${data.Browser || 'Active'}`);
+        log('✅', `CDP: ${data.Browser || '已连接'}`);
     } catch {
-        log('❌', 'CDP: Not responding');
+        log('❌', 'CDP: 无响应');
     }
 
     // Check HTTP
     try {
         const res = await fetch(`http://localhost:${HTTP_PORT}/api/status`);
-        if (res.ok) log('✅', `HTTP Server: Running`);
+        if (res.ok) log('✅', `HTTP 服务: 运行中`);
         else throw new Error();
     } catch {
-        log('❌', 'HTTP Server: Not responding');
+        log('❌', 'HTTP 服务: 无响应');
     }
 
     // ========================================================================
@@ -318,27 +320,30 @@ async function main() {
 
     console.log(`
 ╔════════════════════════════════════════════════════════╗
-║                   🎉 READY TO GO!                      ║
+║                   🎉 启动完成！                        ║
 ╠════════════════════════════════════════════════════════╣
 ║                                                        ║
-║  📱 Mobile Dashboard:                                  ║
-║     http://${mainIP}:${HTTP_PORT}                            ║
+║  📱 移动端面板:                                        ║
+║     http://${mainIP}:${HTTP_PORT}
 ║                                                        ║
-║  🖥️  Local Access:                                     ║
-║     http://localhost:${HTTP_PORT}                             ║
+║  🖥️  本机访问:                                         ║
+║     http://localhost:${HTTP_PORT}
 ║                                                        ║
-║  ⚙️  Admin Panel:                                      ║
-║     http://localhost:${HTTP_PORT}/admin                       ║
+║  ⚙️  管理后台:                                         ║
+║     http://localhost:${HTTP_PORT}/admin
+║                                                        ║
+║  🧙 配置向导:                                         ║
+║     http://localhost:${HTTP_PORT}/setup
 ║                                                        ║
 ╚════════════════════════════════════════════════════════╝
     `);
 
     if (ips.length > 1) {
-        log('🌐', 'All available IPs:');
+        log('🌐', '所有可用局域网地址:');
         ips.forEach(e => console.log(`     http://${e.address}:${HTTP_PORT}`));
     }
 
-    console.log('\n✅ You can close this window - servers will keep running.\n');
+    console.log('\n✅ 可以关闭此窗口，服务将在后台持续运行。\n');
 
     // Auto-open admin panel in default browser
     const adminUrl = `http://localhost:${HTTP_PORT}/admin`;
@@ -347,9 +352,9 @@ async function main() {
             : os === 'darwin' ? `open "${adminUrl}"`
                 : `xdg-open "${adminUrl}"`;
         exec(openCmd);
-        log('🌐', `Admin panel opened in browser`);
+        log('🌐', `已在浏览器中打开管理后台`);
     } catch (e) {
-        log('📝', `Open admin panel manually: ${adminUrl}`);
+        log('📝', `请手动打开管理后台: ${adminUrl}`);
     }
 }
 

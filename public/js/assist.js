@@ -10,8 +10,8 @@ async function loadAssistChatHistory() {
         if (!data.messages || data.messages.length === 0) {
             container.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:13px;padding:40px 20px;">'
                 + '<div style="font-size:40px;margin-bottom:12px;color:var(--accent-primary);">' + svgIcon('brain', 40) + '</div>'
-                + '<div style="font-weight:600;margin-bottom:4px;">Supervisor Assist</div>'
-                + '<div>Chat with your AI supervisor. Ask about agent activity, project status, or give instructions.</div>'
+                + '<div style="font-weight:600;margin-bottom:4px;">AI 监督助手</div>'
+                + '<div>与本地 Ollama AI 监督器对话，询问智能体状态、项目进度或下达任务指令。</div>'
                 + '</div>';
             return;
         }
@@ -36,7 +36,7 @@ function renderAssistMessage(msg) {
 
     var html = '<div style="display:flex;justify-content:flex-start;">'
         + '<div style="max-width:85%;background:var(--bg-glass);border:1px solid var(--border);padding:10px 14px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;">'
-        + '<div style="font-size:10px;font-weight:600;color:var(--accent-primary);margin-bottom:4px;display:flex;align-items:center;gap:4px;">' + svgIcon('brain', 12) + ' Supervisor</div>'
+        + '<div style="font-size:10px;font-weight:600;color:var(--accent-primary);margin-bottom:4px;display:flex;align-items:center;gap:4px;">' + svgIcon('brain', 12) + ' AI 监督器</div>'
         + '<div style="color:var(--text-primary);">' + content + '</div>';
     if (time) html += '<div style="font-size:10px;color:var(--text-muted);margin-top:4px;">' + time + '</div>';
     html += '</div></div>';
@@ -68,7 +68,7 @@ async function sendAssistChat() {
 
     // Remove welcome message if present
     var welcome = container.querySelector('[style*="text-align"]');
-    if (welcome && welcome.textContent.includes('Supervisor Assist')) welcome.remove();
+    if (welcome && (welcome.textContent.includes('AI 监督助手') || welcome.textContent.includes('Supervisor Assist'))) welcome.remove();
 
     // Add user message immediately
     container.innerHTML += renderAssistMessage({ role: 'user', content: message, timestamp: Date.now() });
@@ -79,7 +79,7 @@ async function sendAssistChat() {
     var streamId = 'assist-stream-' + Date.now();
     container.innerHTML += '<div id="' + streamId + '" style="display:flex;justify-content:flex-start;">'
         + '<div style="max-width:85%;background:var(--bg-glass);border:1px solid var(--border);padding:10px 14px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;">'
-        + '<div style="font-size:10px;font-weight:600;color:var(--accent-primary);margin-bottom:4px;display:flex;align-items:center;gap:4px;">' + svgIcon('brain', 12) + ' Supervisor</div>'
+        + '<div style="font-size:10px;font-weight:600;color:var(--accent-primary);margin-bottom:4px;display:flex;align-items:center;gap:4px;">' + svgIcon('brain', 12) + ' AI 监督器</div>'
         + '<div class="stream-content" style="color:var(--text-primary);">'
         + '<span class="typing-dots" style="display:inline-flex;gap:4px;padding:4px 0;">'
         + '<span style="width:6px;height:6px;border-radius:50%;background:var(--text-muted);animation:blink 1.4s infinite both;"></span>'
@@ -145,14 +145,14 @@ async function sendAssistChat() {
                         container.scrollTop = container.scrollHeight;
                     }
                     if (data.error) {
-                        if (contentEl) contentEl.innerHTML = '<span style="color:var(--error);">Error: ' + data.error + '</span>';
+                        if (contentEl) contentEl.innerHTML = '<span style="color:var(--error);">错误：' + data.error + '</span>';
                     }
                 } catch (parseErr) { }
             }
         }
     } catch (e) {
         var streamEl = document.getElementById(streamId);
-        if (streamEl) streamEl.innerHTML = '<div style="text-align:center;font-size:12px;color:var(--error);padding:8px;">Connection error</div>';
+        if (streamEl) streamEl.innerHTML = '<div style="text-align:center;font-size:12px;color:var(--error);padding:8px;">连接失败</div>';
     } finally {
         sendBtn.disabled = false;
         input.disabled = false;
@@ -167,10 +167,10 @@ async function loadAssistStatusBadge() {
         var badge = document.getElementById('assistStatusBadge');
         if (!badge) return;
         if (data.enabled) {
-            var stMap = { idle: svgIcon('dotGreen', 10) + ' Idle', thinking: svgIcon('dotYellow', 10) + ' Thinking...', acting: svgIcon('dotBlue', 10) + ' Acting', error: svgIcon('dotRed', 10) + ' Error' };
+            var stMap = { idle: svgIcon('dotGreen', 10) + ' 空闲', thinking: svgIcon('dotYellow', 10) + ' 思考中...', acting: svgIcon('dotBlue', 10) + ' 执行中', error: svgIcon('dotRed', 10) + ' 异常' };
             badge.innerHTML = stMap[data.status] || data.status;
         } else {
-            badge.innerHTML = svgIcon('dotGray', 10) + ' Disabled';
+            badge.innerHTML = svgIcon('dotGray', 10) + ' 已停用';
         }
     } catch (e) { }
 }

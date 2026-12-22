@@ -89,8 +89,8 @@ fun GitScreen(
             }
             !state.status.isRepo -> EmptyState(
                 icon = Icons.Filled.CallSplit,
-                title = "Not a git repository",
-                subtitle = state.error ?: "Pick a repo from the selector above (it must be a git work tree).",
+                title = "非 Git 仓库",
+                subtitle = state.error ?: "请在上方选择器中挑选一个 Git 仓库目录。",
                 modifier = Modifier.weight(1f),
             )
             else -> {
@@ -105,32 +105,32 @@ fun GitScreen(
                     if (staged.isEmpty() && unstaged.isEmpty() && untracked.isEmpty()) {
                         EmptyState(
                             icon = Icons.Filled.Check,
-                            title = "Working tree clean",
-                            subtitle = "No changes on ${state.status.branch ?: "this branch"}.",
+                            title = "工作区干净",
+                            subtitle = "分支 ${state.status.branch ?: "当前分支"} 上没有任何变更。",
                         )
                     } else {
                         LazyColumn(Modifier.fillMaxSize()) {
-                            section("Staged (${staged.size})", staged, accent = AcceptGreen) { f ->
+                            section("已暂存（${staged.size}）", staged, accent = AcceptGreen) { f ->
                                 FileRow(f, onClick = { onOpenDiff(f) }) {
-                                    ActionIcon(Icons.Filled.Remove, "Unstage") { onUnstage(f) }
+                                    ActionIcon(Icons.Filled.Remove, "取消暂存") { onUnstage(f) }
                                 }
                             }
                             if (unstaged.isNotEmpty() || untracked.isNotEmpty()) {
                                 item {
-                                    SectionHeader("Changes (${unstaged.size + untracked.size})") {
-                                        TextButton(onClick = onStageAll) { Text("Stage all") }
+                                    SectionHeader("未暂存变更（${unstaged.size + untracked.size}）") {
+                                        TextButton(onClick = onStageAll) { Text("全部暂存") }
                                     }
                                 }
                                 items2(unstaged) { f ->
                                     FileRow(f, onClick = { onOpenDiff(f) }) {
-                                        ActionIcon(Icons.Filled.DeleteOutline, "Discard") { onDiscard(f) }
-                                        ActionIcon(Icons.Filled.Add, "Stage") { onStage(f) }
+                                        ActionIcon(Icons.Filled.DeleteOutline, "丢弃更改") { onDiscard(f) }
+                                        ActionIcon(Icons.Filled.Add, "暂存") { onStage(f) }
                                     }
                                 }
                                 items2(untracked) { f ->
                                     FileRow(f, onClick = { onOpenDiff(f) }) {
-                                        ActionIcon(Icons.Filled.DeleteOutline, "Delete") { onDiscard(f) }
-                                        ActionIcon(Icons.Filled.Add, "Stage") { onStage(f) }
+                                        ActionIcon(Icons.Filled.DeleteOutline, "删除") { onDiscard(f) }
+                                        ActionIcon(Icons.Filled.Add, "暂存") { onStage(f) }
                                     }
                                 }
                             }
@@ -161,7 +161,7 @@ private fun BranchBar(state: GitState, onOpenBranches: () -> Unit, onRefresh: ()
             Spacer(Modifier.width(8.dp))
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape, onClick = onOpenBranches) {
                 Text(
-                    state.status.branch ?: "(detached)",
+                    state.status.branch ?: "(游离 HEAD)",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -265,14 +265,14 @@ private fun CommitBar(text: String, canCommit: Boolean, busy: Boolean, onTextCha
                 value = text,
                 onValueChange = onTextChange,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Commit message (staged changes)") },
+                placeholder = { Text("提交说明（已暂存变更）") },
                 shape = RoundedCornerShape(14.dp),
                 maxLines = 4,
             )
             Spacer(Modifier.width(8.dp))
             Button(onClick = onCommit, enabled = canCommit, modifier = Modifier.height(56.dp)) {
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text("Commit")
+                else Text("提交")
             }
         }
     }
@@ -283,10 +283,10 @@ private fun DiffViewer(diff: DiffView, onClose: () -> Unit, modifier: Modifier) 
     Column(modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 Column(Modifier.weight(1f)) {
                     Text(diff.file.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (diff.staged) "staged diff" else "working tree diff", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (diff.staged) "暂存区差异" else "工作区差异", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -295,8 +295,8 @@ private fun DiffViewer(diff: DiffView, onClose: () -> Unit, modifier: Modifier) 
                 diff.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
                 diff.text.isNullOrBlank() -> EmptyState(
                     icon = Icons.Filled.CallSplit,
-                    title = "No diff to show",
-                    subtitle = diff.error ?: "This file has no textual diff (it may be new, binary, or unchanged).",
+                    title = "无差异可显示",
+                    subtitle = diff.error ?: "该文件没有文本差异（可能是新文件、二进制文件或未修改）。",
                 )
                 else -> Column(
                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -332,14 +332,14 @@ fun BranchPickerSheet(
     var newBranch by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text("Branches", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text("分支", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(8.dp))
             branches.forEach { b ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onCheckout(b) }.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (b == current) Icon(Icons.Filled.Check, "current", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    if (b == current) Icon(Icons.Filled.Check, "当前分支", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     else Spacer(Modifier.width(18.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(b, style = MaterialTheme.typography.bodyLarge, color = if (b == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
@@ -349,14 +349,14 @@ fun BranchPickerSheet(
             OutlinedTextField(
                 value = newBranch,
                 onValueChange = { newBranch = it },
-                label = { Text("New branch") },
+                label = { Text("新建分支") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = { if (newBranch.isNotBlank()) { onCreate(newBranch.trim()); newBranch = "" } }, enabled = newBranch.isNotBlank()) {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Create & switch")
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("创建并切换")
                 }
             }
         }

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Setup — Antigravity Mobile</title>
+<title>配置向导 — Antigravity Mobile</title>
 <style>
     :root {
         --bg: #0d1117; --panel: #161b22; --border: #30363d;
@@ -94,108 +94,109 @@
 
         <!-- Step 0: Welcome -->
         <div class="step" data-step="0">
-            <h1>Welcome to Antigravity Mobile</h1>
-            <div class="subtitle">Control the Antigravity agent on this PC from your phone.</div>
-            <p>This wizard sets up — and where it can, <b>does for you</b> — the four things needed:</p>
+            <h1>欢迎使用 Antigravity Mobile</h1>
+            <div class="subtitle">在手机上实时监控并远程操控本机上的 Antigravity 智能体。</div>
+            <p>本向导将协助你检测并<b>自动完成</b>以下 4 项基础配置：</p>
             <ol>
-                <li>Antigravity running with remote debugging (CDP)</li>
-                <li>The desktop helper for screen streaming &amp; remote input</li>
-                <li>A network path from your phone to this PC (Tailscale)</li>
-                <li>Pairing the phone app</li>
+                <li>以远程调试模式（CDP）运行 Antigravity</li>
+                <li>构建并启动桌面助手（用于远程屏幕画面与键鼠控制）</li>
+                <li>配置手机到电脑的网络连接（推荐 Tailscale）</li>
+                <li>完成手机端配对</li>
             </ol>
-            <p class="dim" style="margin-top:12px;">Everything on this page updates live — when a check turns green you're done with it. Re-open the wizard any time at <code>/setup</code>.</p>
+            <p class="dim" style="margin-top:12px;">页面中的所有检测状态均会实时自动更新——当检测项变为绿色即表示已就绪。你随时可以访问 <code>/setup</code> 重新打开此向导。</p>
         </div>
 
         <!-- Step 1: Antigravity + CDP -->
         <div class="step" data-step="1">
-            <h1>Antigravity &amp; remote debugging</h1>
-            <div class="subtitle">The bridge reads the agent chat through Chrome DevTools Protocol.</div>
-            <div class="check"><span class="dot" id="agFound"></span> Antigravity installation <small id="agPath">checking…</small></div>
+            <h1>Antigravity 与远程调试（CDP）</h1>
+            <div class="subtitle">桥接服务通过 Chrome DevTools Protocol 读取智能体对话并执行操作。</div>
+            <div class="check"><span class="dot" id="agFound"></span> Antigravity 安装检测 <small id="agPath">检测中…</small></div>
             <div id="agSetPath" style="display:none;">
-                <p class="dim" style="margin-top:8px;">Not found automatically — paste the full path to <code>Antigravity.exe</code>:</p>
+                <p class="dim" style="margin-top:8px;">未能自动检测到安装路径，请粘贴 <code>Antigravity.exe</code> 的完整路径：</p>
                 <div class="row">
-                    <input type="text" id="agPathInput" placeholder="C:\Users\you\AppData\Local\Programs\Antigravity\Antigravity.exe">
-                    <button class="small" onclick="savePath()">Save</button>
+                    <input type="text" id="agPathInput" placeholder="C:\Users\你的用户名\AppData\Local\Programs\Antigravity\Antigravity.exe">
+                    <button class="small" onclick="savePath()">保存</button>
                 </div>
                 <div class="err" id="agPathErr"></div>
             </div>
-            <div class="check"><span class="dot" id="cdpActive"></span> CDP reachable <small id="cdpDetail">checking…</small></div>
+            <div class="check"><span class="dot" id="cdpActive"></span> CDP 调试连接 <small id="cdpDetail">检测中…</small></div>
             <div id="cdpHelp" style="display:none;">
                 <div class="row">
-                    <button class="small" id="launchBtn" onclick="launchAntigravity()">▶ Launch Antigravity with CDP</button>
+                    <button class="small" id="launchBtn" onclick="launchAntigravity()">▶ 以 CDP 模式启动 Antigravity</button>
                 </div>
-                <p class="dim">If Antigravity is already open <b>without</b> the debug flag, close it first, then click Launch. This starts it with <code>--remote-debugging-port</code> and the check above turns green by itself.</p>
+                <p class="dim">如果 Antigravity 当前已打开但<b>未开启</b>调试参数，请先彻底退出它，再点击上方启动按钮。启动时将自动附加 <code>--remote-debugging-port</code>，连接成功后上方指示灯会自动变绿。</p>
             </div>
         </div>
 
         <!-- Step 2: Desktop helper -->
         <div class="step" data-step="2">
-            <h1>Desktop helper</h1>
-            <div class="subtitle">Streams the whole desktop and injects mouse/keyboard input.</div>
-            <div class="check"><span class="dot" id="helperBuilt"></span> Helper binary <small id="helperPath"></small></div>
-            <div class="check"><span class="dot" id="helperConn"></span> Helper connected <small id="helperGeom"></small></div>
+            <h1>桌面助手（Desktop Helper）</h1>
+            <div class="subtitle">用于全桌面实时推流与原生鼠标/键盘远程控制。</div>
+            <div class="check"><span class="dot" id="helperBuilt"></span> 桌面助手程序 <small id="helperPath"></small></div>
+            <div class="check"><span class="dot" id="helperConn"></span> 桌面助手连接状态 <small id="helperGeom"></small></div>
 
             <div id="helperBuildBox" style="display:none;">
                 <div class="row">
-                    <button class="small" id="buildBtn" onclick="buildHelper()">🔨 Build helper now</button>
+                    <button class="small" id="buildBtn" onclick="buildHelper()">🔨 立即编译桌面助手</button>
                 </div>
                 <div class="console" id="buildLog" style="display:none;"></div>
-                <p class="dim" id="cargoMissing" style="display:none;">The Rust toolchain isn't installed. Install it first (one command, ~2 min):</p>
+                <p class="dim" id="cargoMissing" style="display:none;">未检测到 Rust 工具链。请先执行以下命令安装（约 2 分钟）：</p>
                 <span class="code block" id="cargoCmd" style="display:none;">winget install -e --id Rustlang.Rustup</span>
             </div>
             <div id="helperStartBox" style="display:none;">
                 <div class="row">
-                    <button class="small" onclick="startHelper()">▶ Start helper</button>
+                    <button class="small" onclick="startHelper()">▶ 启动桌面助手</button>
                 </div>
-                <p class="dim">The helper is also a launcher: from now on, double-clicking it after a reboot starts this whole stack.</p>
+                <p class="dim">桌面助手同时也是进程守护器：之后每次开机只需双击它，即可自动拉起整套服务。</p>
             </div>
-            <p class="hint">Optional: without the helper you can still use chat, files and quotas from the phone — only the live Screen tab and remote input need it.</p>
+            <p class="hint">可选步骤：不启动桌面助手仍可正常使用手机对话、文件浏览和配额监控；仅“屏幕”远程桌面控制依赖桌面助手。</p>
         </div>
 
         <!-- Step 3: Network -->
         <div class="step" data-step="3">
-            <h1>Reach this PC from your phone</h1>
-            <div class="subtitle">We recommend Tailscale — a free private network between your devices.</div>
-            <div class="check"><span class="dot" id="tsFound"></span> Tailscale on this PC <small id="tsIP"></small></div>
+            <h1>配置手机访问网络</h1>
+            <div class="subtitle">推荐使用 Tailscale —— 免费、安全的个人设备加密专网。</div>
+            <div class="check"><span class="dot" id="tsFound"></span> 本机 Tailscale 状态 <small id="tsIP"></small></div>
             <div id="tsHelp" style="display:none;">
                 <ol style="margin-top:10px;">
-                    <li>Install <a href="https://tailscale.com/download" target="_blank">Tailscale</a> on this PC and sign in.</li>
-                    <li>Install the Tailscale app on your phone and sign in with the same account.</li>
+                    <li>在电脑上安装 <a href="https://tailscale.com/download" target="_blank">Tailscale</a> 并登录账号。</li>
+                    <li>在手机上安装 Tailscale App 并登录同一个账号。</li>
                 </ol>
-                <p class="dim">The two devices can then talk privately from anywhere, end-to-end encrypted — no port forwarding, nothing exposed to the internet. This check turns green when Tailscale is up.</p>
+                <p class="dim">两台设备即可在任何网络环境下端到端加密直连，无需公网映射或开放端口。Tailscale 启动后上方检测将自动变绿。</p>
             </div>
             <p class="hint" id="lanHint" style="display:none;"></p>
         </div>
 
         <!-- Step 4: Phone app + pairing -->
         <div class="step" data-step="4">
-            <h1>Connect the phone app</h1>
-            <div class="subtitle">Install the Android companion app and pair it.</div>
+            <h1>连接手机端并配对</h1>
+            <div class="subtitle">安装安卓伴侣 App 或直接使用手机浏览器访问并完成配对。</div>
             <ol>
-                <li>Build &amp; sideload the app from the <code>android/</code> folder (see <code>android/README.md</code>), or install the APK if you were given one.</li>
-                <li>Open the app and enter this server address (tap to copy):
-                    <span class="code block" id="serverUrl" style="cursor:pointer;" onclick="copy(this.textContent, 'Address copied')">…</span></li>
-                <li>In the app go to <b>Settings → Pair</b> and enter this code (tap to copy):</li>
+                <li>在 <code>android/</code> 目录编译安装 APK（参见 <code>android/README.md</code>），或直接安装已编译好的 APK。</li>
+                <li>打开 App 或浏览器，输入以下服务地址（点击复制）：
+                    <span class="code block" id="serverUrl" style="cursor:pointer;" onclick="copy(this.textContent, '已复制服务地址')">…</span></li>
+                <li>在 App 中进入 <b>设置 → 远程控制配对</b>，输入下方 6 位配对码（点击复制）：</li>
             </ol>
-            <div class="paircode" id="pairCode" onclick="copy(this.textContent, 'Code copied')">······</div>
-            <div class="check"><span class="dot" id="pairedDot"></span> Paired devices <small id="pairedCount">0</small></div>
+            <div class="paircode" id="pairCode" onclick="copy(this.textContent, '已复制配对码')">······</div>
+            <div class="check"><span class="dot" id="pairedDot"></span> 已配对设备 <small id="pairedCount">0</small></div>
         </div>
 
         <!-- Step 5: Done -->
         <div class="step" data-step="5">
-            <h1>All set 🎉</h1>
-            <div class="subtitle">Your phone can now monitor and drive Antigravity on this PC.</div>
+            <h1>配置完成 🎉</h1>
+            <div class="subtitle">现在你可以在手机上随时查看并控制这台电脑上的 Antigravity 了。</div>
             <div id="summary"></div>
             <ul style="margin-top:14px;">
-                <li><b>Admin panel</b> — themes, Telegram alerts, auto-accept, tunnels: <a href="/admin">/admin</a></li>
-                <li><b>Mobile dashboard</b> (browser fallback): <code id="dashUrl">…</code></li>
-                <li>Re-run this wizard any time at <code>/setup</code>.</li>
+                <li><b>管理后台</b> — 主题外观、Telegram 通知、自动同意、隧道管理：<a href="/admin">/admin</a></li>
+                <li><b>移动端网页版</b>（浏览器备用入口）：<code id="dashUrl">…</code></li>
+                <li><b>远程切换账号</b>：<a href="/switch">/switch</a></li>
+                <li>随时可以访问 <code>/setup</code> 重新运行本向导。</li>
             </ul>
         </div>
 
         <div class="nav">
-            <button class="ghost" id="backBtn" onclick="go(-1)">Back</button>
-            <button id="nextBtn" onclick="go(1)">Next</button>
+            <button class="ghost" id="backBtn" onclick="go(-1)">上一步</button>
+            <button id="nextBtn" onclick="go(1)">下一步</button>
         </div>
     </div>
 </div>
@@ -235,7 +236,7 @@ function render() {
         s.classList.toggle('active', Number(s.dataset.step) === cur));
     [...progress.children].forEach((s, i) => s.classList.toggle('done', i <= cur));
     $('backBtn').style.visibility = cur === 0 ? 'hidden' : 'visible';
-    $('nextBtn').textContent = cur === STEPS - 1 ? 'Open Admin Panel' : 'Next';
+    $('nextBtn').textContent = cur === STEPS - 1 ? '打开管理后台' : '下一步';
 }
 
 function go(d) {
@@ -248,31 +249,31 @@ function go(d) {
 async function savePath() {
     $('agPathErr').textContent = '';
     const r = await post('/api/setup/antigravity-path', { path: $('agPathInput').value });
-    if (r.success) { toast('Path saved ✓'); poll(); }
-    else $('agPathErr').textContent = r.error || 'Could not save path';
+    if (r.success) { toast('路径已保存 ✓'); poll(); }
+    else $('agPathErr').textContent = r.error || '无法保存路径';
 }
 
 async function launchAntigravity() {
     $('launchBtn').disabled = true;
     launching = true;
     const r = await post('/api/setup/launch-antigravity');
-    if (r.success) toast('Launching Antigravity… waiting for CDP');
-    else { toast(r.error || 'Launch failed'); launching = false; $('launchBtn').disabled = false; }
+    if (r.success) toast('正在启动 Antigravity… 等待 CDP 就绪');
+    else { toast(r.error || '启动失败'); launching = false; $('launchBtn').disabled = false; }
     setTimeout(() => { launching = false; $('launchBtn').disabled = false; }, 25000);
 }
 
 async function buildHelper() {
     const r = await post('/api/setup/helper/build');
-    if (r.success) { toast('Build started — this takes a few minutes the first time'); show('buildLog', true); }
-    else if (r.error === 'cargo_missing') toast('Install the Rust toolchain first (see below)');
-    else toast(r.error || 'Build failed to start');
+    if (r.success) { toast('开始编译 — 首次编译可能需要几分钟'); show('buildLog', true); }
+    else if (r.error === 'cargo_missing') toast('请先安装 Rust 工具链（见下方命令）');
+    else toast(r.error || '无法启动编译');
 }
 
 async function startHelper() {
     starting = true;
     const r = await post('/api/setup/helper/start');
-    if (r.success) toast(r.alreadyConnected ? 'Already connected ✓' : 'Helper starting…');
-    else { toast(r.error || 'Could not start helper'); starting = false; }
+    if (r.success) toast(r.alreadyConnected ? '桌面助手已连接 ✓' : '正在启动桌面助手…');
+    else { toast(r.error || '无法启动桌面助手'); starting = false; }
     setTimeout(() => { starting = false; }, 15000);
 }
 
@@ -287,26 +288,26 @@ async function poll() {
     // Step 1 — Antigravity + CDP
     const ag = s.antigravity.app || s.antigravity.ide;
     set('agFound', ag ? 'ok' : 'bad');
-    txt('agPath', ag || 'not found');
+    txt('agPath', ag || '未找到');
     show('agSetPath', !ag);
     set('cdpActive', s.cdp.active ? 'ok' : (launching ? 'spin' : 'warn'));
-    txt('cdpDetail', s.cdp.active ? `port ${s.cdp.port} ✓` : (launching ? 'waiting…' : `nothing on port ${s.cdp.port}`));
+    txt('cdpDetail', s.cdp.active ? `端口 ${s.cdp.port} 已就绪 ✓` : (launching ? '等待中…' : `端口 ${s.cdp.port} 无响应`));
     show('cdpHelp', !s.cdp.active && !!ag);
     if (s.cdp.active) launching = false;
 
     // Step 2 — Helper
     const b = s.helper.build || {};
     set('helperBuilt', s.helper.exeExists ? 'ok' : (b.running ? 'spin' : 'warn'));
-    txt('helperPath', s.helper.exeExists ? '' : (b.running ? 'building…' : 'not built yet'));
+    txt('helperPath', s.helper.exeExists ? '已就绪 ✓' : (b.running ? '编译中…' : '尚未编译'));
     set('helperConn', s.helper.connected ? 'ok' : (starting ? 'spin' : 'warn'));
     txt('helperGeom', s.helper.connected
         ? `${s.helper.geometry.width}×${s.helper.geometry.height} ✓`
-        : (starting ? 'starting…' : 'not running'));
+        : (starting ? '启动中…' : '未运行'));
     if (s.helper.connected) starting = false;
 
     show('helperBuildBox', !s.helper.exeExists || b.running);
     $('buildBtn').disabled = !!b.running || !s.helper.cargoAvailable;
-    $('buildBtn').textContent = b.running ? '⏳ Building…' : '🔨 Build helper now';
+    $('buildBtn').textContent = b.running ? '⏳ 编译中…' : '🔨 立即编译桌面助手';
     show('cargoMissing', !s.helper.cargoAvailable);
     show('cargoCmd', !s.helper.cargoAvailable);
     if (b.log && b.log.length && (b.running || b.ok === false)) {
@@ -321,29 +322,29 @@ async function poll() {
 
     // Step 3 — Network
     set('tsFound', s.network.tailscaleIP ? 'ok' : 'warn');
-    txt('tsIP', s.network.tailscaleIP || 'not detected');
+    txt('tsIP', s.network.tailscaleIP || '未检测到');
     show('tsHelp', !s.network.tailscaleIP);
     if (!s.network.tailscaleIP && s.network.lanIP) {
         show('lanHint', true);
         $('lanHint').textContent =
-            `Alternative: on the same Wi-Fi you can use the LAN address ${s.network.lanIP}:${s.port} — but it only works at home.`;
+            `备选方案：如果手机和电脑在同一 Wi-Fi 下，也可以使用局域网地址 ${s.network.lanIP}:${s.port}（仅限家庭局域网内访问）。`;
     } else { show('lanHint', false); }
 
     // Step 4 — Pairing
-    const host = s.network.tailscaleIP || s.network.lanIP || '<this-pc-ip>';
+    const host = s.network.tailscaleIP || s.network.lanIP || '<本机IP>';
     txt('serverUrl', `http://${host}:${s.port}`);
     txt('pairCode', s.pairingCode || '——————');
     set('pairedDot', s.pairedDevices > 0 ? 'ok' : 'warn');
-    txt('pairedCount', s.pairedDevices > 0 ? `${s.pairedDevices} paired ✓` : 'none yet — waiting');
+    txt('pairedCount', s.pairedDevices > 0 ? `已配对 ${s.pairedDevices} 台设备 ✓` : '暂无设备 — 等待配对');
 
     // Step 5 — Summary
     txt('dashUrl', `http://${host}:${s.port}`);
     const items = [
-        [!!ag, 'Antigravity found'],
-        [s.cdp.active, 'CDP active'],
-        [s.helper.connected, 'Desktop helper connected'],
-        [!!s.network.tailscaleIP, 'Tailscale up'],
-        [s.pairedDevices > 0, 'Phone paired'],
+        [!!ag, '已检测到 Antigravity'],
+        [s.cdp.active, 'CDP 远程调试已连接'],
+        [s.helper.connected, '桌面助手已连接'],
+        [!!s.network.tailscaleIP, 'Tailscale 已运行'],
+        [s.pairedDevices > 0, '手机端已配对'],
     ];
     $('summary').innerHTML = items.map(([ok, label]) =>
         `<div class="check"><span class="dot ${ok ? 'ok' : 'warn'}"></span> ${label}</div>`).join('');

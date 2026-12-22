@@ -82,15 +82,15 @@ fun FilesScreen(
                     Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onClearSelection) { Icon(Icons.Filled.Close, "Cancel selection") }
+                    IconButton(onClick = onClearSelection) { Icon(Icons.Filled.Close, "取消选择") }
                     Text(
-                        "${state.selected.size} selected",
+                        "已选 ${state.selected.size} 项",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDownloadSelected, enabled = state.selected.isNotEmpty() && !state.downloading) {
-                        Icon(Icons.Filled.Download, "Download selected", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Download, "下载已选项目", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else {
@@ -101,7 +101,7 @@ fun FilesScreen(
                     Icon(Icons.Filled.FolderOpen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        state.path?.substringAfterLast('\\')?.substringAfterLast('/') ?: "Files",
+                        state.path?.substringAfterLast('\\')?.substringAfterLast('/') ?: "文件",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -110,7 +110,7 @@ fun FilesScreen(
                     )
                     // Upload phone files into the current folder.
                     IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }, enabled = state.path != null) {
-                        Icon(Icons.Filled.Upload, "Upload files to PC", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Upload, "上传文件到电脑", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -127,13 +127,13 @@ fun FilesScreen(
                 }
                 state.error != null -> EmptyState(
                     icon = Icons.Filled.Folder,
-                    title = "Couldn't load files",
+                    title = "无法加载文件列表",
                     subtitle = state.error,
                 )
                 state.items.isEmpty() && state.parent == null -> EmptyState(
                     icon = Icons.Filled.Folder,
-                    title = "No files",
-                    subtitle = "This workspace folder is empty.",
+                    title = "暂无文件",
+                    subtitle = "当前工作区文件夹为空。",
                 )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     if (state.parent != null && !state.isRoot) {
@@ -213,7 +213,7 @@ private fun FileRow(
             IconButton(onClick = onDownload) {
                 Icon(
                     Icons.Filled.Download,
-                    contentDescription = "Download ${item.name}",
+                    contentDescription = "下载 ${item.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -231,11 +231,11 @@ private fun FileViewer(state: FilesState, onClose: () -> Unit, modifier: Modifie
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to files")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回文件列表")
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        file?.name ?: "File",
+                        file?.name ?: "文件",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -256,7 +256,7 @@ private fun FileViewer(state: FilesState, onClose: () -> Unit, modifier: Modifie
                 }
                 state.fileError != null -> EmptyState(
                     icon = Icons.Filled.Description,
-                    title = "Can't display this file",
+                    title = "无法预览此文件",
                     subtitle = state.fileError,
                 )
                 file?.content != null -> {

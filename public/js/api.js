@@ -86,7 +86,7 @@
             const errorEl = document.getElementById('loginError');
 
             if (!pin || pin.length < 4) {
-                errorEl.textContent = 'Please enter your PIN';
+                errorEl.textContent = '请输入 4-6 位 PIN 码';
                 errorEl.style.display = 'block';
                 return;
             }
@@ -107,11 +107,11 @@
                     errorEl.style.display = 'none';
                     document.getElementById('pinInput').value = '';
                 } else {
-                    errorEl.textContent = data.error || 'Invalid PIN';
+                    errorEl.textContent = data.error || 'PIN 码错误';
                     errorEl.style.display = 'block';
                 }
             } catch (e) {
-                errorEl.textContent = 'Connection error';
+                errorEl.textContent = '连接失败';
                 errorEl.style.display = 'block';
             }
         }

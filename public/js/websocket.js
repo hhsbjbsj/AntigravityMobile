@@ -9,14 +9,14 @@
             ws.onopen = () => {
                 updateStatus(true);
                 const wsEl = document.getElementById('wsStatus');
-                wsEl.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg> Connected';
+                wsEl.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg> 已连接';
                 wsEl.style.color = 'var(--success)';
             };
 
             ws.onclose = () => {
                 updateStatus(false);
                 const wsEl = document.getElementById('wsStatus');
-                wsEl.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> Disconnected';
+                wsEl.innerHTML = '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> 已断开';
                 wsEl.style.color = 'var(--error)';
                 setTimeout(connectWebSocket, 3000);
             };
@@ -49,7 +49,7 @@
             // Update the workspace path display if we have one
             const workspaceLabel = document.getElementById('workspaceLabel');
             if (workspaceLabel) {
-                workspaceLabel.textContent = data.projectName || 'Files';
+                workspaceLabel.textContent = data.projectName || '文件';
             }
 
             // If files panel is open, reload from new workspace root
@@ -58,7 +58,7 @@
                 // Reset to workspace root
                 currentFilePath = '';
                 loadFiles('');
-                showToast(`📂 Switched to: ${data.projectName}`, 'status');
+                showToast(`📂 已切换工作区：${data.projectName}`, 'status');
             }
         }
 
@@ -78,7 +78,7 @@
             if (currentViewingFile && data.filename) {
                 const viewingFilename = currentViewingFile.split(/[/\\]/).pop();
                 if (viewingFilename === data.filename) {
-                    showToast('File changed - tap to reload', 'status');
+                    showToast('文件已更新 — 点击刷新', 'status');
                 }
             }
         }

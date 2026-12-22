@@ -85,8 +85,8 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
                     }
                     msgs.isEmpty() && state.chat.prompt == null -> EmptyState(
                         icon = Icons.AutoMirrored.Filled.List,
-                        title = if (state.error != null) "Chat unavailable" else "No messages yet",
-                        subtitle = state.error ?: "Send a message to start talking to the agent.",
+                        title = if (state.error != null) "对话暂不可用" else "暂无消息",
+                        subtitle = state.error ?: "发送消息以开始与智能体对话。",
                     )
                     else -> ChatBody(state, onAction = vm::clickAction, onOpenArtifact = vm::openArtifact,
                         onAnswerOption = vm::answerOption, onAnswerOther = vm::answerOther, onAnswerSkip = vm::answerSkip)
@@ -119,7 +119,7 @@ private fun ChatTopBar(model: String, hideCot: Boolean, onToggleCot: () -> Unit,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Agent", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text("智能体", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 if (model.isNotBlank()) {
                     Text(model, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -128,12 +128,12 @@ private fun ChatTopBar(model: String, hideCot: Boolean, onToggleCot: () -> Unit,
             IconButton(onClick = onToggleCot) {
                 Icon(
                     Icons.Filled.Psychology,
-                    contentDescription = if (hideCot) "Show thinking" else "Hide thinking",
+                    contentDescription = if (hideCot) "显示思考过程" else "隐藏思考过程",
                     tint = if (hideCot) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 )
             }
             IconButton(onClick = onOpenConversations) {
-                Icon(Icons.AutoMirrored.Filled.List, "Conversations", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Filled.List, "历史对话", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -221,7 +221,7 @@ private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    msg.worked.ifBlank { if (msg.working) "Working…" else "Done" },
+                    msg.worked.ifBlank { if (msg.working) "处理中…" else "已完成" },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -340,19 +340,19 @@ private fun PromptCard(
                         value = other,
                         onValueChange = { other = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("Write your own answer…") },
+                        placeholder = { Text("输入自定义回复…") },
                         shape = RoundedCornerShape(10.dp),
                         maxLines = 3,
                     )
                     IconButton(
                         onClick = { if (other.isNotBlank()) { onAnswerOther(ox, other.trim(), prompt.submitXpath); other = "" } },
                         enabled = other.isNotBlank(),
-                    ) { Icon(Icons.AutoMirrored.Filled.Send, "Send answer", tint = MaterialTheme.colorScheme.primary) }
+                    ) { Icon(Icons.AutoMirrored.Filled.Send, "发送回复", tint = MaterialTheme.colorScheme.primary) }
                 }
             }
             prompt.skipXpath?.let { sx ->
                 Text(
-                    "Skip",
+                    "跳过",
                     Modifier.clickable { onAnswerSkip(sx) }.padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -374,9 +374,9 @@ private fun ArtifactBanner(art: Artifact, onOpen: () -> Unit) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Description, null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(10.dp))
-            Text(art.title.ifBlank { "Artifact" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            Text(art.title.ifBlank { "产物" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("View", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text("查看", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -387,11 +387,11 @@ private fun ArtifactViewer(art: Artifact, onNav: (String) -> Unit, onClose: () -
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close artifact") }
-                    Text(art.title.ifBlank { "Artifact" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "关闭产物") }
+                    Text(art.title.ifBlank { "产物" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    art.prevXpath?.let { IconButton(onClick = { onNav(it) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous") } }
-                    art.nextXpath?.let { IconButton(onClick = { onNav(it) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next") } }
+                    art.prevXpath?.let { IconButton(onClick = { onNav(it) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "上一个") } }
+                    art.nextXpath?.let { IconButton(onClick = { onNav(it) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "下一个") } }
                 }
             }
             Box(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -416,7 +416,7 @@ private fun ConversationSheet(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Conversations", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                Text("历史对话", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface)
                 Surface(
                     onClick = onNew,
@@ -427,12 +427,12 @@ private fun ConversationSheet(
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("New", style = MaterialTheme.typography.labelLarge)
+                        Text("新建", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
             if (state.conversations.isEmpty()) {
-                Text("No conversations", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("暂无历史对话", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 LazyColumn(Modifier.fillMaxWidth()) {
                     items(state.conversations, key = { it.id }) { c ->
@@ -447,7 +447,7 @@ private fun ConversationSheet(
                                 Spacer(Modifier.width(18.dp))
                             }
                             Text(
-                                c.title.ifBlank { "Untitled" },
+                                c.title.ifBlank { "无标题" },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = if (c.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -472,7 +472,7 @@ private fun ChatInputBar(sending: Boolean, onSend: (String) -> Unit) {
                 value = text,
                 onValueChange = { text = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message the agent…") },
+                placeholder = { Text("发送消息给智能体…") },
                 shape = RoundedCornerShape(20.dp),
                 maxLines = 5,
             )
@@ -482,7 +482,7 @@ private fun ChatInputBar(sending: Boolean, onSend: (String) -> Unit) {
                 if (sending) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

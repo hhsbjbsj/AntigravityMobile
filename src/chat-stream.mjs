@@ -638,14 +638,14 @@ function checkAndNotify(html) {
     const inputNeededNow = hasActionableInput && !prevState.inputNeeded;
 
     // Build the input-needed message (shared by app + Telegram).
-    let inputMsg = 'Your input is required in the chat.';
-    if (hasCommandDialog) inputMsg = 'Your input is required — Run command?';
-    else if (hasPermissionDialog) inputMsg = 'Your input is required — Permission needed.';
-    else if (actionButtons.length > 0) inputMsg = `Your input is required — ${actionButtons.map(b => b.label).join(', ')}`;
+    let inputMsg = '智能体正在等待您的输入或确认。';
+    if (hasCommandDialog) inputMsg = '需要您的确认 — 是否运行命令？';
+    else if (hasPermissionDialog) inputMsg = '需要您的确认 — 智能体请求权限。';
+    else if (actionButtons.length > 0) inputMsg = `需要您的确认 — ${actionButtons.map(b => b.label).join(', ')}`;
 
     // --- App notifications (WebSocket → phone) — independent of Telegram ---
     if (inputNeededNow) notifyCallback?.({ kind: 'input_needed', message: inputMsg });
-    if (agentJustStopped) notifyCallback?.({ kind: 'complete', message: 'Agent has completed the process.' });
+    if (agentJustStopped) notifyCallback?.({ kind: 'complete', message: '智能体已完成当前任务。' });
 
     // --- Telegram notifications ---
     if (!TelegramBot.isRunning()) return;
@@ -655,15 +655,105 @@ function checkAndNotify(html) {
 
     // 1. Input needed: actionable buttons or dialogs just appeared
     if (inputNeededNow && notifications.onInputNeeded !== false) {
-        if (debugCallback) debugCallback('Sending INPUT_NEEDED notification');
-        TelegramBot.sendNotification('input_needed', inputMsg);
+        if (debugCallback) debugCallback('正在发送需要输入通知');
+        TelegramBot.sendNotification('input_needed', inputMsg, null, actionButtons);
     }
 
     // 2. Agent just stopped (HTML unchanged for 3 polls after activity) — completion only
     //    Error detection is handled separately by checkErrorDialogs() which looks at actual UI dialogs
     if (agentJustStopped && notifications.onComplete !== false) {
-        if (debugCallback) debugCallback('Sending COMPLETE notification');
-        TelegramBot.sendNotification('complete', 'Agent has completed the process.');
+        if (debugCallback) debugCallback('正在发送任务完成通知');
+        TelegramBot.sendNotification('complete', '智能体已完成当前任务。');
+    }
+}
+
+/**
+ * Antigravity 2.x structured-model equivalent of checkAndNotify():
+ * - Runs Auto-Accept on safe action buttons (never clicks permanent permission toggles)
+ * - Detects input_needed (action buttons or multiple-choice ask prompts)
+ * - Detects completion when agent transitions from working -> idle
+ * - Dispatches WebSocket (Android) + Telegram notifications
+ */
+let lastStructuredWorking = false;
+function checkAndNotifyStructured(model) {
+    const msgs = model?.messages || [];
+    const lastAgent = [...msgs].reverse().find(m => m.role === 'agent');
+    const buttons = (lastAgent?.actions || []).map(a => ({ label: a.label, xpath: a.xpath, kind: a.kind }));
+
+    // 1. Auto-accept safe buttons (independent of Telegram)
+    if (buttons.length > 0 && Config.getConfig('autoAcceptCommands')) {
+        const rejectPatterns = /^(always run|always allow|ask every time|总是运行|始终允许|每次询问)$/i;
+        const acceptPatterns = /^(run|accept|allow once|allow this conversation|yes|continue|approve|confirm|ok|allow|proceed|运行|接受|允许一次|本对话允许|是|继续|批准|确认|确定)$/i;
+        const safeAccepts = buttons.filter(b => b.kind === 'accept' && !rejectPatterns.test(b.label) && acceptPatterns.test(b.label));
+
+        for (const btn of safeAccepts) {
+            if (recentlyClickedXpaths.has(btn.xpath)) continue;
+            recentlyClickedXpaths.add(btn.xpath);
+            if (debugCallback) debugCallback(`自动点击: "${btn.label}"`);
+            const delay = 500 + (safeAccepts.indexOf(btn) * 800);
+            setTimeout(async () => {
+                try {
+                    const result = await clickElementByXPath(btn.xpath);
+                    if (result?.success) {
+                        if (autoAcceptCallback) autoAcceptCallback(btn.label);
+                    } else if (debugCallback) {
+                        debugCallback(`自动点击失败: ${result?.error || '未知错误'}`);
+                    }
+                } catch (e) {
+                    if (debugCallback) debugCallback(`自动点击异常: ${e.message}`);
+                }
+                setTimeout(() => recentlyClickedXpaths.delete(btn.xpath), 10000);
+            }, delay);
+        }
+    }
+    if (buttons.length === 0) recentlyClickedXpaths.clear();
+
+    // 2. Detect input_needed (action buttons or pending choice prompt)
+    const hasPrompt = !!(model?.prompt && ((model.prompt.options?.length || 0) > 0 || model.prompt.otherXpath));
+    const hasActionableInput = buttons.length > 0 || hasPrompt;
+
+    // 3. Detect working -> finished transition
+    const isWorking = !!lastAgent?.working;
+    const textDigest = (lastAgent?.text || '').slice(-300) + '|' + (lastAgent?.worked || '');
+    const changed = textDigest !== lastHtmlForNotif;
+    lastHtmlForNotif = textDigest;
+    if (changed || isWorking) {
+        unchangedCount = 0;
+        if (isWorking || changed) agentWasActive = true;
+    } else {
+        unchangedCount++;
+    }
+    const agentJustStopped = (lastStructuredWorking && !isWorking && !hasActionableInput)
+        || (agentWasActive && !isWorking && !hasActionableInput && unchangedCount === 3);
+    if (unchangedCount >= 3 && !isWorking) agentWasActive = false;
+    lastStructuredWorking = isWorking;
+
+    const prevState = { ...lastNotifState };
+    lastNotifState = { inputNeeded: hasActionableInput, dialogError: lastNotifState.dialogError };
+    const inputNeededNow = hasActionableInput && !prevState.inputNeeded;
+
+    let inputMsg = '智能体正在等待您的输入或确认。';
+    if (hasPrompt) {
+        inputMsg = `智能体向您提问：${(model.prompt.question || '请选择选项').slice(0, 120)}`;
+    } else if (buttons.length > 0) {
+        inputMsg = `需要您的确认 — ${buttons.map(b => b.label).join(', ')}`;
+    }
+
+    // Push to Android / WebSocket
+    if (inputNeededNow) notifyCallback?.({ kind: 'input_needed', message: inputMsg });
+    if (agentJustStopped) notifyCallback?.({ kind: 'complete', message: '智能体已完成当前任务。' });
+
+    // Push to Telegram (if enabled)
+    if (!TelegramBot.isRunning()) return;
+    const tgConfig = Config.getConfig('telegram');
+    if (!tgConfig?.enabled) return;
+    const notifications = tgConfig.notifications || {};
+
+    if (inputNeededNow && notifications.onInputNeeded !== false) {
+        TelegramBot.sendNotification('input_needed', inputMsg, null, buttons);
+    }
+    if (agentJustStopped && notifications.onComplete !== false) {
+        TelegramBot.sendNotification('complete', '智能体已完成当前任务。');
     }
 }
 
@@ -683,12 +773,12 @@ async function checkErrorDialogs(cdp, contextId) {
         const dialogs = document.querySelectorAll('[role="dialog"], .dialog-shadow, .monaco-dialog-box, [class*="dialog"], [class*="notification"]');
         for (const d of dialogs) {
             const text = (d.innerText || '').toLowerCase();
-            if (text.includes('terminated due to error')) return { error: 'Agent terminated due to error', type: 'terminated' };
-            if (text.includes('model quota reached') || text.includes('quota reached')) return { error: 'Model quota reached', type: 'quota' };
-            if (text.includes('quota exhausted') || text.includes('quota exceeded')) return { error: 'Model quota exhausted', type: 'quota' };
-            if (text.includes('rate limit') || text.includes('too many requests')) return { error: 'Rate limit reached', type: 'quota' };
-            if (text.includes('high traffic')) return { error: 'Servers experiencing high traffic', type: 'error' };
-            if (text.includes('internal server error')) return { error: 'Internal server error', type: 'error' };
+            if (text.includes('terminated due to error')) return { error: '智能体因错误终止', type: 'terminated' };
+            if (text.includes('model quota reached') || text.includes('quota reached')) return { error: '模型配额已达上限', type: 'quota' };
+            if (text.includes('quota exhausted') || text.includes('quota exceeded')) return { error: '模型配额已耗尽', type: 'quota' };
+            if (text.includes('rate limit') || text.includes('too many requests')) return { error: '触发请求频率限制', type: 'quota' };
+            if (text.includes('high traffic')) return { error: '服务器当前负载过高', type: 'error' };
+            if (text.includes('internal server error')) return { error: '服务器内部错误', type: 'error' };
         }
         return null;
     })()`;
@@ -777,9 +867,14 @@ export async function startChatStream(updateCallback, pollMs = 2000) {
                                 if (hash !== lastHash) {
                                     lastHash = hash;
                                     if (onChatUpdate) {
-                                        onChatUpdate({ messageCount: model.messages.length, messages: model.messages });
+                                        const htmlSummary = model.messages.map(m =>
+                                            m.role === 'user' ? `<p>User: ${m.text}</p>` : `<div>${m.worked || ''} ${m.text || ''}</div>`
+                                        ).join('\n');
+                                        onChatUpdate({ messageCount: model.messages.length, messages: model.messages, html: htmlSummary });
                                     }
                                 }
+                                // Run auto-accept & completion/input notifications on every poll for 2.x
+                                checkAndNotifyStructured(model);
                             }
                         } catch (e) { }
                     } else {

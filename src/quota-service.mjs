@@ -82,7 +82,7 @@ async function findLanguageServer() {
             if (!cmdLine.includes('--extension_server_port') && !cmdLine.includes('--https_server_port')) {
                 continue;
             }
-            if (!/--app_data_dir\s+antigravity\b/i.test(cmdLine)) {
+            if (!/--app_data_dir[=\s]+["']?[^"'\s]*antigravity/i.test(cmdLine) && !/antigravity/i.test(cmdLine)) {
                 continue;
             }
 
@@ -161,7 +161,8 @@ async function testApiPort(port, token) {
                     'Content-Type': 'application/json',
                     'Content-Length': Buffer.byteLength(data),
                     'Connect-Protocol-Version': '1',
-                    'X-Codeium-Csrf-Token': token
+                    'X-Codeium-Csrf-Token': token,
+                    'x-antigravity-csrf-token': token
                 },
                 rejectUnauthorized: false,
                 timeout: 3000
@@ -206,7 +207,8 @@ function apiRequest(port, token, path, body, isHttps = false) {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(data),
                 'Connect-Protocol-Version': '1',
-                'X-Codeium-Csrf-Token': token
+                'X-Codeium-Csrf-Token': token,
+                'x-antigravity-csrf-token': token
             },
             rejectUnauthorized: false,
             timeout: 10000
@@ -259,22 +261,32 @@ function formatResetTime(resetAtMs) {
     const resetAt = typeof resetAtMs === 'string' ? parseInt(resetAtMs) : resetAtMs;
     const diffMs = resetAt - now;
 
-    if (diffMs <= 0) return 'Now';
+    if (diffMs <= 0) return '即将重置';
 
     const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
 
     // Weekly quotas reset days out, so surface days when present.
-    if (days > 0) return `${days}d ${hours}h`;
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
+    if (days > 0) return `${days}天 ${hours}小时`;
+    if (hours > 0) return `${hours}小时 ${minutes}分钟`;
+    return `${minutes}分钟`;
 }
 
 /**
- * Model name mapping
+ * Model name mapping (updated for Antigravity 2.42+ / Dec 2026)
  */
 const MODEL_NAMES = {
+    'MODEL_GEMINI_4_NEON': 'Gemini Neon',
+    'MODEL_GEMINI_4_CARBON': 'Gemini Carbon',
+    'MODEL_GEMINI_4_HYDROGEN': 'Gemini Hydrogen',
+    'MODEL_GEMINI_4_ARGON': 'Gemini Argon',
+    'MODEL_GEMINI_HELIUM': 'Gemini Helium',
+    'MODEL_ORCHESTRATOR': 'Orchestrator',
+    'MODEL_CLAUDE_5_5_SONNET': 'Claude Sonnet 5.5',
+    'MODEL_CLAUDE_5_5_SONNET_THINKING': 'Claude Sonnet 5.5 (Thinking)',
+    'MODEL_CLAUDE_5_5_OPUS': 'Claude Opus 5.5',
+    'MODEL_CLAUDE_5_5_OPUS_THINKING': 'Claude Opus 5.5 (Thinking)',
     'MODEL_PLACEHOLDER_M12': 'Claude Opus 4.6',
     'MODEL_CLAUDE_4_5_SONNET': 'Claude Sonnet 4.6',
     'MODEL_CLAUDE_4_5_SONNET_THINKING': 'Claude Sonnet 4.6 Thinking',
@@ -344,7 +356,7 @@ export async function getQuota() {
         if (!connection) {
             return {
                 available: false,
-                error: 'Antigravity language server not found. Make sure Antigravity is running.',
+                error: '未找到 Antigravity 语言服务，请确认 Antigravity 已启动并登录。',
                 models: []
             };
         }

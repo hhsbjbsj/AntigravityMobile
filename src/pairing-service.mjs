@@ -41,10 +41,10 @@ export function init() {
         state.code = String(randomInt(0, 1_000_000)).padStart(6, '0');
         save();
     }
-    console.log('\n┌─────────────────────────────────────────────┐');
-    console.log(`│  Pairing code for new devices:  ${state.code}        │`);
-    console.log('│  Enter it once on the phone (Settings → Pair) │');
-    console.log('└─────────────────────────────────────────────┘\n');
+    console.log('\n┌───────────────────────────────────────────────┐');
+    console.log(`│  新设备配对码：  ${state.code}                        │`);
+    console.log('│  请在手机端（设置 → 配对）中输入一次即可       │');
+    console.log('└───────────────────────────────────────────────┘\n');
 }
 
 export function getCode() { return state.code; }

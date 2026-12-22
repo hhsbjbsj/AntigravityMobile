@@ -64,7 +64,7 @@ fun DirectoryPickerSheet(
         loading = true; error = null
         runCatching { load(path) }
             .onSuccess { listing = it }
-            .onFailure { error = it.message ?: "Couldn't read folder" }
+            .onFailure { error = it.message ?: "无法读取文件夹" }
         loading = false
     }
 
@@ -79,13 +79,13 @@ fun DirectoryPickerSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (listing?.parent != null || listing?.path != null) {
                     TextButton(onClick = { path = listing?.parent }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Up", modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回上级", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Up")
+                        Text("上级")
                     }
                 }
                 Text(
-                    listing?.path ?: "This PC",
+                    listing?.path ?: "此电脑",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -117,7 +117,7 @@ fun DirectoryPickerSheet(
                         }
                         if (listing?.dirs?.isEmpty() == true) {
                             Text(
-                                "No subfolders here.",
+                                "此处没有子文件夹。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 12.dp),

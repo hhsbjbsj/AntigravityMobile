@@ -74,7 +74,7 @@ import de.xyourp.antigravitymobile.ui.usage.UsageSheet
 import de.xyourp.antigravitymobile.ui.theme.AcceptGreen
 import de.xyourp.antigravitymobile.ui.theme.RejectRed
 
-private enum class Tab(val label: String) { Chat("Chat"), Files("Files"), Git("Git"), Screen("Screen") }
+private enum class Tab(val label: String) { Chat("对话"), Files("文件"), Git("Git"), Screen("屏幕") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -165,12 +165,12 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                         onOpenIdePicker = { showIdePicker = true },
                     )
                     IconButton(onClick = { showConvPicker = true }) {
-                        Icon(Icons.Filled.Add, "New 2.0 conversation in a project")
+                        Icon(Icons.Filled.Add, "在项目中新建 2.0 对话")
                     }
                     IconButton(onClick = { sessionVm.loadQuota(); showUsageSheet = true }) {
-                        Icon(Icons.Filled.BarChart, "Usage")
+                        Icon(Icons.Filled.BarChart, "用量")
                     }
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
+                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "设置") }
                 },
             )
         },
@@ -271,9 +271,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
 
     if (showIdePicker) {
         DirectoryPickerSheet(
-            title = "Open project in IDE",
-            subtitle = "Pick a folder to open in the Antigravity IDE (new window).",
-            actionLabel = "Open in IDE",
+            title = "在 IDE 中打开项目",
+            subtitle = "选择一个文件夹以在 Antigravity IDE 新窗口中打开。",
+            actionLabel = "在 IDE 中打开",
             startPath = session.currentRepoPath,
             load = { repo.api.dirs(it) },
             onPick = { sessionVm.openIde(it); showIdePicker = false },
@@ -283,9 +283,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
 
     if (showConvPicker) {
         DirectoryPickerSheet(
-            title = "New 2.0 conversation",
-            subtitle = "Pick a project folder. Antigravity 2.0 opens it in a new window for a fresh conversation.",
-            actionLabel = "Start conversation",
+            title = "新建 2.0 对话",
+            subtitle = "选择一个项目文件夹，Antigravity 2.0 将在新窗口中打开并开启新对话。",
+            actionLabel = "开始对话",
             startPath = session.currentRepoPath,
             load = { repo.api.dirs(it) },
             onPick = { sessionVm.newConversation(it); showConvPicker = false },
@@ -363,14 +363,14 @@ private fun RepoHeader(name: String?, onClick: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            name ?: "Select repository",
+                            name ?: "选择仓库",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp),
                         )
-                        Icon(Icons.Filled.UnfoldMore, "Switch repository", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.UnfoldMore, "切换仓库", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

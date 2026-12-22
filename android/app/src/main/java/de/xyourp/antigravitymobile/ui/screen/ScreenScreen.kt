@@ -389,7 +389,7 @@ fun ScreenScreen(
                 if (currentFrame != null) {
                     Image(
                         bitmap = currentFrame.asImageBitmap(),
-                        contentDescription = "Live screen",
+                        contentDescription = "实时画面",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize().graphicsLayer(
                             scaleX = scale, scaleY = scale,
@@ -486,7 +486,7 @@ private fun ControlBar(
                     value = text,
                     onValueChange = { text = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (anyMod) "Modifier armed — type a key…" else "Type into the focused field…") },
+                    placeholder = { Text(if (anyMod) "修饰键已锁定，请输入按键…" else "输入文本到当前焦点…") },
                     shape = RoundedCornerShape(16.dp),
                     maxLines = 4,
                 )
@@ -495,7 +495,7 @@ private fun ControlBar(
                     onClick = { if (text.isNotBlank()) { onSubmit(text); text = "" } },
                     enabled = text.isNotBlank(),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Send + Enter", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Filled.Send, "发送并回车", tint = MaterialTheme.colorScheme.primary)
                 }
             }
             Row(
@@ -506,20 +506,20 @@ private fun ControlBar(
                 IconButton(onClick = { onModeChange(if (inputMode == InputMode.Touch) InputMode.Mouse else InputMode.Touch) }) {
                     Icon(
                         if (inputMode == InputMode.Touch) Icons.Filled.TouchApp else Icons.Filled.Mouse,
-                        "Toggle Input Mode"
+                        "切换触控/鼠标模式"
                     )
                 }
                 IconButton(onClick = onToggleAuto) {
                     Icon(
                         if (autoRefresh) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        if (autoRefresh) "Pause live" else "Resume live",
+                        if (autoRefresh) "暂停实时画面" else "恢复实时画面",
                     )
                 }
-                IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Refresh") }
-                IconButton(onClick = { onScroll(-400f) }) { Icon(Icons.Filled.KeyboardArrowUp, "Scroll up") }
-                IconButton(onClick = { onScroll(400f) }) { Icon(Icons.Filled.KeyboardArrowDown, "Scroll down") }
-                IconButton(onClick = { fire("Enter") }) { Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "Enter") }
-                IconButton(onClick = { fire("Backspace") }) { Icon(Icons.Filled.Backspace, "Backspace") }
+                IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "刷新") }
+                IconButton(onClick = { onScroll(-400f) }) { Icon(Icons.Filled.KeyboardArrowUp, "向上滚动") }
+                IconButton(onClick = { onScroll(400f) }) { Icon(Icons.Filled.KeyboardArrowDown, "向下滚动") }
+                IconButton(onClick = { fire("Enter") }) { Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "回车") }
+                IconButton(onClick = { fire("Backspace") }) { Icon(Icons.Filled.Backspace, "退格") }
                 IconButton(onClick = { fire("Escape") }) { Text("Esc", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
@@ -562,14 +562,13 @@ private fun WaitingOverlay(everLoaded: Boolean) {
         Icon(Icons.Filled.DesktopWindows, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(14.dp))
         Text(
-            if (everLoaded) "Live screen paused" else "Waiting for the Antigravity window",
+            if (everLoaded) "实时画面已暂停" else "等待 Antigravity 窗口画面",
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         Spacer(Modifier.size(6.dp))
         Text(
-            "No frames are coming through. Make sure the Antigravity window is open and " +
-                "not minimised on your laptop — a minimised window can't be captured.",
+            "暂未收到画面帧。请确认电脑上的 Antigravity 窗口已打开且未被最小化——最小化的窗口无法被采集。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,

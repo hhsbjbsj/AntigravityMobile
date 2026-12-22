@@ -46,7 +46,7 @@ fun NotConnectedScreen(
             )
             Spacer(Modifier.height(20.dp))
             Text(
-                if (configured) "Not connected" else "Set up your connection",
+                if (configured) "未连接" else "配置连接",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -54,9 +54,9 @@ fun NotConnectedScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 if (configured)
-                    "Couldn't reach the Antigravity bridge at\n${address}.\n\nMake sure Antigravity IDE is open on your laptop (the bridge starts with it) and that Tailscale is connected."
+                    "无法连接到 Antigravity 桥接服务：\n${address}\n\n请确认电脑上的 Antigravity 与桥接服务正在运行，且网络（局域网或 Tailscale）已连接。"
                 else
-                    "Enter your laptop's Tailscale IP and the bridge port to get started.",
+                    "请输入电脑的局域网或 Tailscale IP 及桥接端口以开始使用。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -69,7 +69,7 @@ fun NotConnectedScreen(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.height(0.dp))
                     } else {
-                        Text("Retry")
+                        Text("重试")
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -78,7 +78,7 @@ fun NotConnectedScreen(
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Settings, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.height(0.dp))
-                Text("  ${if (configured) "Settings" else "Open settings"}")
+                Text("  ${if (configured) "设置" else "打开设置"}")
             }
         }
     }

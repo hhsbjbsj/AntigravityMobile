@@ -68,14 +68,14 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun pairDevice() {
         val code = _state.value.pairCode
-        if (code.length < 6) { _state.value = _state.value.copy(pairError = "Enter the 6-digit code shown on the PC."); return }
+        if (code.length < 6) { _state.value = _state.value.copy(pairError = "请输入电脑上显示的 6 位配对码。"); return }
         val target = build()
-        if (target.host.isBlank()) { _state.value = _state.value.copy(pairError = "Enter the PC host/IP above first."); return }
+        if (target.host.isBlank()) { _state.value = _state.value.copy(pairError = "请先在上方输入电脑的 IP 地址。"); return }
         _state.value = _state.value.copy(pairing = true, pairError = null)
         viewModelScope.launch {
             // null = success; non-null = human-readable reason.
             val err = runCatching { repo.pair(target, code, android.os.Build.MODEL ?: "phone") }
-                .getOrElse { it.message ?: "Unexpected error" }
+                .getOrElse { it.message ?: "发生未知错误" }
             _state.value = _state.value.copy(
                 pairing = false,
                 paired = err == null,
@@ -97,20 +97,20 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
     fun pushClipboard(context: Context) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-        if (text.isNullOrEmpty()) { _state.value = _state.value.copy(clipboardMessage = "Phone clipboard is empty"); return }
+        if (text.isNullOrEmpty()) { _state.value = _state.value.copy(clipboardMessage = "手机剪贴板为空"); return }
         viewModelScope.launch {
             val ok = runCatching { repo.api.setClipboard(text) }.getOrNull()?.success == true
-            _state.value = _state.value.copy(clipboardMessage = if (ok) "Sent to PC clipboard" else "Couldn't reach the PC")
+            _state.value = _state.value.copy(clipboardMessage = if (ok) "已发送到电脑剪贴板" else "无法连接到电脑")
         }
     }
 
     fun pullClipboard(context: Context) {
         viewModelScope.launch {
             val text = runCatching { repo.api.getClipboard() }.getOrNull()?.text
-            if (text.isNullOrEmpty()) { _state.value = _state.value.copy(clipboardMessage = "PC clipboard is empty"); return@launch }
+            if (text.isNullOrEmpty()) { _state.value = _state.value.copy(clipboardMessage = "电脑剪贴板为空"); return@launch }
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("Antigravity", text))
-            _state.value = _state.value.copy(clipboardMessage = "Copied PC clipboard to phone")
+            _state.value = _state.value.copy(clipboardMessage = "已将电脑剪贴板复制到手机")
         }
     }
 
@@ -123,7 +123,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
     fun testConnection() {
         val target = build()
         if (target.host.isBlank()) {
-            _state.value = _state.value.copy(test = TestResult.Failure("Enter the Tailscale IP first."))
+            _state.value = _state.value.copy(test = TestResult.Failure("请先输入电脑 IP 地址。"))
             return
         }
         _state.value = _state.value.copy(test = TestResult.Testing)
@@ -132,15 +132,15 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 .onSuccess { r ->
                     if (r.status == "ok") {
                         _state.value = _state.value.copy(
-                            test = TestResult.Success("Connected — bridge is up (uptime ${r.uptime.toInt()}s)."),
+                            test = TestResult.Success("连接成功 — 桥接服务正常运行（已运行 ${r.uptime.toInt()} 秒）。"),
                         )
                     } else {
-                        _state.value = _state.value.copy(test = TestResult.Failure("Unexpected response from ${target.restBaseUrl}."))
+                        _state.value = _state.value.copy(test = TestResult.Failure("来自 ${target.restBaseUrl} 的响应异常。"))
                     }
                 }
                 .onFailure {
                     _state.value = _state.value.copy(
-                        test = TestResult.Failure("Couldn't reach ${target.restBaseUrl}: ${it.message ?: "no response"}"),
+                        test = TestResult.Failure("无法连接到 ${target.restBaseUrl}：${it.message ?: "无响应"}"),
                     )
                 }
         }

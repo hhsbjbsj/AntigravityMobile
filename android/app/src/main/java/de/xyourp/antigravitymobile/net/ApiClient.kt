@@ -276,12 +276,12 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
                 }.getOrNull()
                 when {
                     resp.isSuccessful && !token.isNullOrBlank() -> PairOutcome(true, token, "ok")
-                    resp.code == 401 -> PairOutcome(false, null, "Invalid code — re-check the PC console.")
-                    else -> PairOutcome(false, null, "Server returned HTTP ${resp.code}")
+                    resp.code == 401 -> PairOutcome(false, null, "配对码无效，请核对电脑控制台显示的配对码。")
+                    else -> PairOutcome(false, null, "服务器返回 HTTP ${resp.code}")
                 }
             }
         } catch (e: Exception) {
-            PairOutcome(false, null, "Couldn't reach ${target.restBaseUrl}: ${e.message ?: "no response"}")
+            PairOutcome(false, null, "无法连接到 ${target.restBaseUrl}：${e.message ?: "无响应"}")
         }
     }
 

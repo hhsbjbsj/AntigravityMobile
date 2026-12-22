@@ -74,9 +74,9 @@
                         </div>`;
                 }).join('');
 
-                document.getElementById('filesList').innerHTML = html || '<div class="quota-error">Empty folder</div>';
+                document.getElementById('filesList').innerHTML = html || '<div class="quota-error">空文件夹</div>';
             } catch (e) {
-                document.getElementById('filesList').innerHTML = `<div class="quota-error">Error: ${e.message}</div>`;
+                document.getElementById('filesList').innerHTML = `<div class="quota-error">错误：${e.message}</div>`;
             }
         }
 
@@ -178,7 +178,7 @@
 
                 document.getElementById('fileViewer').classList.add('open');
             } catch (e) {
-                showToast('Failed to load file', 'error');
+                showToast('加载文件失败', 'error');
             }
         }
 
@@ -228,7 +228,7 @@
         </div>
         <div id="imageLoader" style="display: flex; flex-direction: column; align-items: center; gap: 16px;">
             <div style="width: 48px; height: 48px; border: 3px solid rgba(255,255,255,0.1); border-top-color: #8b5cf6; border-radius: 50%; animation: spin 1s linear infinite;"></div>
-            <span style="color: rgba(255,255,255,0.7); font-size: 14px;">Loading image...</span>
+            <span style="color: rgba(255,255,255,0.7); font-size: 14px;">正在加载图片...</span>
         </div>
         <style>@keyframes spin { to { transform: rotate(360deg); } }</style>
     `;
@@ -240,7 +240,7 @@
                 const res = await authFetch(imgUrl);
 
                 if (!res.ok) {
-                    showToast('Failed to load image', 'error');
+                    showToast('图片加载失败', 'error');
                     closeImageOverlay();
                     return;
                 }
@@ -263,12 +263,12 @@
             <div id="imageWrapper" style="flex: 1; display: flex; align-items: center; justify-content: center; width: 100%; height: calc(100% - 120px); padding: 20px; overflow: auto;">
                 <img src="${objectUrl}" alt="Image preview" id="zoomableImage" style="max-width: 100%; max-height: 100%; object-fit: contain; transition: transform 0.15s ease-out;">
             </div>
-            <div style="position: absolute; bottom: 12px; color: rgba(255,255,255,0.5); font-size: 11px; padding: 4px 12px; background: rgba(0,0,0,0.5); border-radius: 12px;">Pinch to zoom • Double-tap to fit</div>
+            <div style="position: absolute; bottom: 12px; color: rgba(255,255,255,0.5); font-size: 11px; padding: 4px 12px; background: rgba(0,0,0,0.5); border-radius: 12px;">双指缩放 • 双击自适应屏幕</div>
         `;
 
                 initImageZoom();
             } catch (e) {
-                showToast('Error loading image', 'error');
+                showToast('图片加载出错', 'error');
                 closeImageOverlay();
             }
         }
@@ -426,7 +426,7 @@
                     return;
                 }
 
-                showToast('File saved!', 'success');
+                showToast('文件已保存', 'success');
 
                 // Update the viewer with new content
                 document.getElementById('fileViewerContent').textContent = content;
@@ -439,7 +439,7 @@
                     hljs.highlightElement(codeEl);
                 }
             } catch (e) {
-                showToast('Save failed', 'error');
+                showToast('保存失败', 'error');
             }
         }
 

@@ -69,7 +69,7 @@ function checkRateLimit(chatId) {
             entry.warned = true;
             const remainingSec = Math.ceil((RATE_LIMIT_WINDOW - (now - entry.windowStart)) / 1000);
             bot.sendMessage(chatId,
-                `⏳ *Rate limit reached*\nMax ${RATE_LIMIT_MAX} commands per minute.\nPlease wait ${remainingSec}s.`,
+                `⏳ *触发频率限制*\n每分钟最多 ${RATE_LIMIT_MAX} 条命令。\n请等待 ${remainingSec} 秒后再试。`,
                 { parse_mode: 'Markdown' }
             );
         }
@@ -128,10 +128,10 @@ export function clearThread(threadKey) {
 // Bot Commands Definition
 // ============================================================================
 const BOT_COMMANDS = [
-    { command: 'help', description: 'Show command reference' },
-    { command: 'status', description: 'Connection & server status' },
-    { command: 'quota', description: 'AI model quota usage' },
-    { command: 'screenshot', description: 'Capture IDE screenshot' },
+    { command: 'help', description: '查看命令帮助' },
+    { command: 'status', description: '查看连接与服务状态' },
+    { command: 'quota', description: '查看 AI 模型剩余配额' },
+    { command: 'screenshot', description: '截取桌面端画面' },
 ];
 
 /**
@@ -172,10 +172,9 @@ export async function initBot(config) {
             if (!isAuthorized(msg)) return;
             if (!checkRateLimit(msg.chat.id)) return;
             bot.sendMessage(msg.chat.id,
-                `✅ *Antigravity Mobile Bot Active*\n\n` +
-                `Your Chat ID: \`${msg.chat.id}\`\n\n` +
-                `🔗 [GitHub](https://github.com/AvenalJ/AntigravityMobile)\n\n` +
-                `Type /help for available commands.`,
+                `✅ *Antigravity Mobile 机器人已激活*\n\n` +
+                `你的 Chat ID: \`${msg.chat.id}\`\n\n` +
+                `发送 /help 查看所有可用命令。`,
                 { parse_mode: 'Markdown' }
             );
         });
@@ -185,14 +184,14 @@ export async function initBot(config) {
             if (!isAuthorized(msg)) return;
             if (!checkRateLimit(msg.chat.id)) return;
             bot.sendMessage(msg.chat.id,
-                `📖 *Command Reference*\n\n` +
-                `*📊 Monitoring*\n` +
-                `/status — Server & CDP connection status\n` +
-                `/quota — AI model quota remaining\n` +
-                `/screenshot — Capture IDE screen\n\n` +
-                `*ℹ️ Info*\n` +
-                `/start — Show welcome & chat ID\n` +
-                `/help — This message`,
+                `📖 *命令参考*\n\n` +
+                `*📊 监控*\n` +
+                `/status — 服务与 CDP 连接状态\n` +
+                `/quota — AI 模型剩余配额\n` +
+                `/screenshot — 截取当前画面\n\n` +
+                `*ℹ️ 信息*\n` +
+                `/start — 显示欢迎信息与 Chat ID\n` +
+                `/help — 显示本帮助`,
                 { parse_mode: 'Markdown' }
             );
         });
@@ -202,16 +201,16 @@ export async function initBot(config) {
             if (!isAuthorized(msg)) return;
             if (!checkRateLimit(msg.chat.id)) return;
             try {
-                const status = getStatusFn ? await getStatusFn() : { error: 'Status not available' };
+                const status = getStatusFn ? await getStatusFn() : { error: '暂无法获取状态' };
                 const text = status.error
                     ? `❌ ${status.error}`
-                    : `🟢 *Antigravity Status*\n\n` +
-                    `CDP: ${status.cdpConnected ? '✅ Connected' : '❌ Disconnected'}\n` +
-                    `Uptime: ${status.uptime || 'N/A'}\n` +
-                    `Clients: ${status.activeClients || 0}`;
+                    : `🟢 *Antigravity 运行状态*\n\n` +
+                    `CDP 连接: ${status.cdpConnected ? '✅ 已连接' : '❌ 未连接'}\n` +
+                    `运行时长: ${status.uptime || '未知'}\n` +
+                    `在线设备: ${status.activeClients || 0}`;
                 bot.sendMessage(msg.chat.id, text, { parse_mode: 'Markdown' });
             } catch (e) {
-                bot.sendMessage(msg.chat.id, `❌ Error: ${e.message}`);
+                bot.sendMessage(msg.chat.id, `❌ 错误: ${e.message}`);
             }
         });
 
@@ -225,14 +224,14 @@ export async function initBot(config) {
 
                 if (!quota || !quota.available) {
                     bot.sendMessage(msg.chat.id,
-                        `❌ *Quota Unavailable*\n\n${quota?.error || 'Quota service not connected. Is Antigravity running?'}`,
+                        `❌ *暂无法获取配额*\n\n${quota?.error || '配额服务未连接，请确认 Antigravity 正在运行。'}`,
                         { parse_mode: 'Markdown' }
                     );
                     return;
                 }
 
                 if (!quota.models || quota.models.length === 0) {
-                    bot.sendMessage(msg.chat.id, '📊 No model quota data available.');
+                    bot.sendMessage(msg.chat.id, '📊 暂无模型配额数据。');
                     return;
                 }
 
@@ -243,26 +242,26 @@ export async function initBot(config) {
                     exhausted: '⚫'
                 };
 
-                let text = '📊 *Model Quota Status*\n\n';
+                let text = '📊 *模型配额状态*\n\n';
                 for (const model of quota.models) {
                     const icon = statusIcons[model.status] || '⚪';
                     const bar = buildProgressBar(model.remainingPercent);
                     text += `${icon} *${escapeMarkdown(model.name)}*\n`;
                     text += `   ${bar} ${model.remainingPercent}%`;
                     if (model.resetIn) {
-                        text += ` \\(resets in ${escapeMarkdown(model.resetIn)}\\)`;
+                        text += ` \\(${escapeMarkdown(model.resetIn)} 后重置\\)`;
                     }
                     text += '\n\n';
                 }
 
                 // Truncate if needed (Telegram 4096 char limit)
                 if (text.length > 4000) {
-                    text = text.slice(0, 3950) + '\n\n_(truncated)_';
+                    text = text.slice(0, 3950) + '\n\n_(已截断)_';
                 }
 
                 bot.sendMessage(msg.chat.id, text, { parse_mode: 'Markdown' });
             } catch (e) {
-                bot.sendMessage(msg.chat.id, `❌ Quota error: ${e.message}`);
+                bot.sendMessage(msg.chat.id, `❌ 获取配额出错: ${e.message}`);
             }
         });
 
@@ -274,13 +273,13 @@ export async function initBot(config) {
                 bot.sendChatAction(msg.chat.id, 'upload_photo');
                 const base64 = getScreenshotFn ? await getScreenshotFn() : null;
                 if (!base64) {
-                    bot.sendMessage(msg.chat.id, '❌ Could not capture screenshot');
+                    bot.sendMessage(msg.chat.id, '❌ 截图失败');
                     return;
                 }
                 const buffer = Buffer.from(base64, 'base64');
-                bot.sendPhoto(msg.chat.id, buffer, { caption: '📸 IDE Screenshot' });
+                bot.sendPhoto(msg.chat.id, buffer, { caption: '📸 Antigravity 实时截图' });
             } catch (e) {
-                bot.sendMessage(msg.chat.id, `❌ Screenshot error: ${e.message}`);
+                bot.sendMessage(msg.chat.id, `❌ 截图出错: ${e.message}`);
             }
         });
 
@@ -293,21 +292,21 @@ export async function initBot(config) {
                 const data = JSON.parse(query.data);
                 if (data.action === 'click_xpath' && data.xpath && clickByXPathFn) {
                     const result = await clickByXPathFn(data.xpath);
-                    const label = data.label || 'element';
+                    const label = data.label || '按钮';
                     if (result?.success) {
-                        await bot.answerCallbackQuery(query.id, { text: `✅ Clicked: ${label}` });
+                        await bot.answerCallbackQuery(query.id, { text: `✅ 已点击: ${label}` });
                         await bot.editMessageReplyMarkup({ inline_keyboard: [] }, {
                             chat_id: query.message.chat.id,
                             message_id: query.message.message_id
                         });
                     } else {
-                        await bot.answerCallbackQuery(query.id, { text: `❌ ${result?.error || 'Click failed'}`, show_alert: true });
+                        await bot.answerCallbackQuery(query.id, { text: `❌ ${result?.error || '点击失败'}`, show_alert: true });
                     }
                 } else {
-                    await bot.answerCallbackQuery(query.id, { text: 'Action not available' });
+                    await bot.answerCallbackQuery(query.id, { text: '操作不可用' });
                 }
             } catch (e) {
-                await bot.answerCallbackQuery(query.id, { text: `❌ Error: ${e.message}`, show_alert: true });
+                await bot.answerCallbackQuery(query.id, { text: `❌ 错误: ${e.message}`, show_alert: true });
             }
         });
 
@@ -358,9 +357,9 @@ export async function sendNotification(type, message, screenshotBase64, buttons,
     if (type === 'input_needed' && !notifs.onInputNeeded) return false;
 
     const icons = { complete: '✅', error: '❌', input_needed: '🔔', progress: '⏳', warning: '⚠️' };
-    const titles = { complete: 'Process Complete', error: 'Error', input_needed: 'Input Needed', progress: 'Progress', warning: 'Warning' };
+    const titles = { complete: '任务已完成', error: '发生错误', input_needed: '需要您的确认', progress: '进度更新', warning: '警告' };
     const icon = icons[type] || 'ℹ️';
-    const title = titles[type] || 'Notification';
+    const title = titles[type] || '通知';
 
     try {
         const text = `${icon} *${title}*\n\n${escapeMarkdown(message)}`;
@@ -417,10 +416,10 @@ export async function sendNotification(type, message, screenshotBase64, buttons,
  * Send a test message
  */
 export async function sendTestMessage(chatId) {
-    if (!bot) return { success: false, error: 'Bot not initialized' };
+    if (!bot) return { success: false, error: '机器人未初始化' };
     try {
         await bot.sendMessage(chatId || botConfig?.chatId,
-            '🧪 *Test Message*\n\nAntigravity Mobile bot is working!',
+            '🧪 *测试消息*\n\nAntigravity Mobile 机器人工作正常！',
             { parse_mode: 'Markdown' }
         );
         return { success: true };

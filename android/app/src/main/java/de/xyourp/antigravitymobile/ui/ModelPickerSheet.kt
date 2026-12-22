@@ -37,7 +37,7 @@ fun ModelPickerSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text(
-                "Select model",
+                "选择模型",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -47,7 +47,7 @@ fun ModelPickerSheet(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
                 models.isEmpty() -> Text(
-                    "No models reported by the IDE yet.",
+                    "尚未从 Antigravity 获取到可用模型列表。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -66,7 +66,7 @@ fun ModelPickerSheet(
                             modifier = Modifier.weight(1f),
                         )
                         if (selected) {
-                            Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.Check, "已选中", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

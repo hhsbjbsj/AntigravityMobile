@@ -64,7 +64,7 @@ async function refreshTaskQueue() {
         queuePanel.style.display = queue.length > 0 || taskQueueExpanded ? 'block' : 'none';
 
         if (queue.length === 0) {
-            itemsEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">No tasks in queue. Add one below.</div>';
+            itemsEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">队列中暂无任务，可在下方添加。</div>';
             return;
         }
 
@@ -77,12 +77,12 @@ async function refreshTaskQueue() {
                 + '<span style="font-size:14px;">' + (statusIcons[t.status] || svgIcon('clock', 14)) + '</span>'
                 + '<span style="flex:1;font-size:12px;color:' + (statusColors[t.status] || 'var(--text-primary)') + ';">' + t.instruction.substring(0, 60) + (t.instruction.length > 60 ? '...' : '') + '</span>';
             if (t.status !== 'completed') {
-                html += '<button onclick="removeQueueTask(' + i + ')" style="background:none;border:none;color:var(--error);cursor:pointer;padding:2px 4px;display:flex;align-items:center;" title="Remove">' + svgIcon('close', 14) + '</button>';
+                html += '<button onclick="removeQueueTask(' + i + ')" style="background:none;border:none;color:var(--error);cursor:pointer;padding:2px 4px;display:flex;align-items:center;" title="移除">' + svgIcon('close', 14) + '</button>';
             }
             html += '</div>';
         }
         if (queue.some(function (t) { return t.status === 'completed'; })) {
-            html += '<div style="padding:4px 0;"><button onclick="clearQueue()" style="font-size:11px;padding:4px 10px;background:rgba(255,255,255,0.06);border:1px solid var(--border);border-radius:6px;color:var(--text-muted);cursor:pointer;">Clear completed</button></div>';
+            html += '<div style="padding:4px 0;"><button onclick="clearQueue()" style="font-size:11px;padding:4px 10px;background:rgba(255,255,255,0.06);border:1px solid var(--border);border-radius:6px;color:var(--text-muted);cursor:pointer;">清除已完成</button></div>';
         }
         itemsEl.innerHTML = html;
     } catch (e) { }

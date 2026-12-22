@@ -62,7 +62,7 @@ class ChatViewModel(private val repo: AppRepository) : ViewModel() {
                         openArtifact = _state.value.openArtifact?.let { if (chat.artifact?.open == true) chat.artifact else null },
                     )
                 }
-                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "Failed to load chat") }
+                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "加载对话失败") }
             refreshing = false
         }
     }

@@ -35,13 +35,13 @@ const DEFAULT_CONFIG = {
     devices: [
         // 9333: the helper launches Antigravity 2.0 with --remote-debugging-port=9333
         // (Edge commonly squats 9222). The bridge still falls back to DevToolsActivePort.
-        { name: 'Default', cdpPort: 9333, active: true }
+        { name: '默认设备', cdpPort: 9333, active: true }
     ],
     repos: [],  // saved repository roots for the mobile companion's repo picker
     quickCommands: [
-        { label: 'Run Tests', prompt: 'Run all tests and report results', icon: '🧪' },
-        { label: 'Git Status', prompt: 'Show git status, recent commits, and any uncommitted changes', icon: '📊' },
-        { label: 'Build', prompt: 'Build the project and report any errors', icon: '🔨' }
+        { label: '运行测试', prompt: '运行所有测试并汇报结果', icon: '🧪' },
+        { label: 'Git 状态', prompt: '查看 git status、最近提交以及未提交的更改', icon: '📊' },
+        { label: '构建项目', prompt: '构建项目并汇报任何错误', icon: '🔨' }
     ],
     scheduledScreenshots: {
         enabled: true,

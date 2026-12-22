@@ -1,7 +1,7 @@
 {
-    "name": "Antigravity Control",
+    "name": "Antigravity 移动控制端",
     "short_name": "Antigravity",
-    "description": "Mobile control panel for Antigravity",
+    "description": "Antigravity 移动端实时监控与远程控制面板",
     "start_url": "/",
     "display": "standalone",
     "background_color": "#050508",

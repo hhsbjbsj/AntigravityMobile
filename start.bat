@@ -1,20 +1,21 @@
 @echo off
-title Antigravity Mobile Bridge
-cd /d "C:\Users\user\AntigravityMobile"
+chcp 65001 >nul
+title Antigravity Mobile 桥接服务
+cd /d "%~dp0"
 set MOBILE_SKIP_AUTH_PROMPT=1
 
 echo ===================================================
-echo   Antigravity Mobile Server
+echo   Antigravity Mobile 移动端桥接服务 (中文版)
 echo ===================================================
 echo.
-echo Stopping existing process on port 5000...
+echo 正在停止端口 5000 上的旧进程...
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr :5000 ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
 
 echo.
-echo Server starting... Please see connection URLs below:
-echo Keep this window open (minimize it).
+echo 正在启动服务... 请查看下方连接地址：
+echo 请保持此窗口开启（可最小化）。
 echo ===================================================
 echo.
 
-node "C:\Users\user\AntigravityMobile\src\http-server.mjs"
+node "%~dp0src\http-server.mjs"
 pause

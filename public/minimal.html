@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Antigravity - Lite</title>
+    <title>Antigravity 精简版</title>
     <link rel="icon"
         href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><path d=%22M13 2 4 14h6l-1 8 10-12h-7z%22 fill=%22%233DD6B6%22/></svg>">
     <!-- Structured chat renderer styles (.sc-*) shared with the full dashboard -->
@@ -740,10 +740,10 @@
     <div class="login-screen hidden" id="loginScreen">
         <div class="login-card">
             <div class="login-logo"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-            <div class="login-title">Enter PIN</div>
-            <div class="login-subtitle">Authentication required</div>
+            <div class="login-title">输入 PIN 码</div>
+            <div class="login-subtitle">需要身份验证</div>
             <input type="tel" class="pin-input" id="pinInput" maxlength="6" placeholder="••••" autocomplete="off">
-            <button class="login-btn" onclick="submitPin()">Unlock</button>
+            <button class="login-btn" onclick="submitPin()">解锁</button>
             <div class="login-error" id="loginError" style="display: none;"></div>
         </div>
     </div>
@@ -761,34 +761,34 @@
                     <span class="logo-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--accent-primary)"><path d="M13 2 4 14h6l-1 8 10-12h-7z"/></svg></span>
                     <span class="logo-text">Antigravity</span>
                 </div>
-                <button class="icon-btn" onclick="closeSidebar()" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                <button class="icon-btn" onclick="closeSidebar()" title="关闭"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <button class="new-convo-btn" onclick="newConversation()">
-                <span class="plus"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span> New Conversation
+                <span class="plus"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span> 新建对话
             </button>
-            <div class="sidebar-section-label">Conversation History <span id="convoCount"></span></div>
-            <input type="text" class="convo-search" id="convoSearch" placeholder="Search…" oninput="renderConvoList()">
+            <div class="sidebar-section-label">历史对话 <span id="convoCount"></span></div>
+            <input type="text" class="convo-search" id="convoSearch" placeholder="搜索对话…" oninput="renderConvoList()">
             <div class="convo-list" id="convoList">
-                <div class="convo-empty">Loading…</div>
+                <div class="convo-empty">加载中…</div>
             </div>
-            <a href="/" class="sidebar-foot-link">Full Dashboard <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
+            <a href="/" class="sidebar-foot-link">返回完整面板 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
         </aside>
 
         <!-- Main chat -->
         <main class="main">
             <header class="topbar">
-                <button class="icon-btn" id="sidebarToggle" onclick="openSidebar()" title="Conversations"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+                <button class="icon-btn" id="sidebarToggle" onclick="openSidebar()" title="历史对话"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
                 <div class="topbar-title" id="convoTitle">Antigravity</div>
                 <div class="status-dot" id="statusDot"></div>
                 <div class="topbar-spacer"></div>
-                <button class="icon-btn" id="cotToggle" onclick="toggleCot()" title="Hide thinking steps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1h6c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg></button>
+                <button class="icon-btn" id="cotToggle" onclick="toggleCot()" title="隐藏思考步骤"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1h6c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg></button>
                 <button class="icon-btn" id="themeToggle" onclick="toggleTheme()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
             </header>
 
             <div class="cascade-view" id="cascade-container">
                 <div class="chat-empty">
                     <span class="icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                    <span>Connecting to Antigravity...</span>
+                    <span>正在连接 Antigravity...</span>
                 </div>
             </div>
 
@@ -797,14 +797,14 @@
 
             <div class="input-area">
                 <div class="quick-chips">
-                    <button class="quick-chip" onclick="sendQuick('continue')">Continue</button>
-                    <button class="quick-chip" onclick="sendQuick('yes')">Yes</button>
-                    <button class="quick-chip" onclick="sendQuick('no')">No</button>
+                    <button class="quick-chip" onclick="sendQuick('继续')">继续</button>
+                    <button class="quick-chip" onclick="sendQuick('是')">是</button>
+                    <button class="quick-chip" onclick="sendQuick('否')">否</button>
                 </div>
                 <div class="input-row">
-                    <input type="text" class="chat-input" id="chatInput" placeholder="Send a message..."
+                    <input type="text" class="chat-input" id="chatInput" placeholder="发送消息给智能体..."
                         onkeypress="if(event.key==='Enter')sendMessage()">
-                    <button class="send-btn" onclick="sendMessage()" aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+                    <button class="send-btn" onclick="sendMessage()" aria-label="发送"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
                 </div>
             </div>
         </main>
@@ -850,7 +850,7 @@
             const on = document.body.classList.contains('hide-cot');
             const btn = document.getElementById('cotToggle');
             btn.classList.toggle('active', on);
-            btn.title = on ? 'Show thinking steps' : 'Hide thinking steps';
+            btn.title = on ? '显示思考步骤' : '隐藏思考步骤';
         }
 
         function toggleTheme() {
@@ -943,11 +943,11 @@
                     errorEl.style.display = 'none';
                     startPolling();
                 } else {
-                    errorEl.textContent = data.error || 'Invalid PIN';
+                    errorEl.textContent = data.error || 'PIN 码错误';
                     errorEl.style.display = 'block';
                 }
             } catch (e) {
-                errorEl.textContent = 'Connection error';
+                errorEl.textContent = '连接出错';
                 errorEl.style.display = 'block';
             }
         }
@@ -1056,17 +1056,17 @@
                     body: JSON.stringify({ xpath, text: label })
                 });
                 const r = await res.json();
-                showToast(r.success ? `${label}` : (r.error || 'Click failed'), r.success ? 'success' : 'error');
-            } catch (e) { showToast('Network error', 'error'); }
+                showToast(r.success ? `${label}` : (r.error || '点击失败'), r.success ? 'success' : 'error');
+            } catch (e) { showToast('网络错误', 'error'); }
             finally { setTimeout(() => { btn.disabled = false; btn.style.opacity = ''; }, 600); }
         }
 
         function renderPrompt(p) {
             const el = document.createElement('div');
             el.className = 'sc-prompt';
-            let html = `<div class="sc-prompt-q">${ic('help', 16)} ${escapeHtml(p.question || 'The agent is asking a question')}</div><div class="sc-prompt-opts"></div>`;
-            if (p.otherXpath) html += `<div class="sc-prompt-other"><input type="text" class="sc-prompt-input" placeholder="Write your own answer…"><button class="sc-action sc-action-accept sc-prompt-send">Send</button></div>`;
-            if (p.skipXpath) html += `<button class="sc-prompt-skip">Skip</button>`;
+            let html = `<div class="sc-prompt-q">${ic('help', 16)} ${escapeHtml(p.question || '智能体向您提问')}</div><div class="sc-prompt-opts"></div>`;
+            if (p.otherXpath) html += `<div class="sc-prompt-other"><input type="text" class="sc-prompt-input" placeholder="输入自定义回复…"><button class="sc-action sc-action-accept sc-prompt-send">发送</button></div>`;
+            if (p.skipXpath) html += `<button class="sc-prompt-skip">跳过</button>`;
             el.innerHTML = html;
             const optsBox = el.querySelector('.sc-prompt-opts');
             (p.options || []).forEach(o => {
@@ -1091,9 +1091,9 @@
             try {
                 const res = await authFetch('/api/chat/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
                 const r = await res.json();
-                if (r.success) { showToast('Answer sent', 'success'); lastCascadeHash = null; setTimeout(fetchChat, 400); }
-                else { showToast(r.error || 'Failed', 'error'); card.querySelectorAll('button, input').forEach(b => b.disabled = false); card.style.opacity = ''; }
-            } catch (e) { showToast('Network error', 'error'); card.querySelectorAll('button, input').forEach(b => b.disabled = false); card.style.opacity = ''; }
+                if (r.success) { showToast('已发送回复', 'success'); lastCascadeHash = null; setTimeout(fetchChat, 400); }
+                else { showToast(r.error || '发送失败', 'error'); card.querySelectorAll('button, input').forEach(b => b.disabled = false); card.style.opacity = ''; }
+            } catch (e) { showToast('网络错误', 'error'); card.querySelectorAll('button, input').forEach(b => b.disabled = false); card.style.opacity = ''; }
         }
 
         // ---- artifact viewer ----
@@ -1101,7 +1101,7 @@
         function renderArtifactBanner(art) {
             const el = document.createElement('div');
             el.className = 'sc-artifact-banner';
-            el.innerHTML = `<span class="sc-art-ico">${ic('fileText', 18)}</span><span class="sc-art-title">${escapeHtml(art.title)}</span><span class="sc-art-open">View ${ic('chevR', 14)}</span>`;
+            el.innerHTML = `<span class="sc-art-ico">${ic('fileText', 18)}</span><span class="sc-art-title">${escapeHtml(art.title)}</span><span class="sc-art-open">查看 ${ic('chevR', 14)}</span>`;
             el.addEventListener('click', () => openArtifactOverlay(art));
             return el;
         }
@@ -1109,7 +1109,7 @@
             artifactOverlayOpen = true;
             let ov = document.getElementById('scArtifactOverlay');
             if (!ov) { ov = document.createElement('div'); ov.id = 'scArtifactOverlay'; ov.className = 'sc-art-overlay'; document.body.appendChild(ov); }
-            ov.innerHTML = `<div class="sc-art-head"><button class="sc-art-close" aria-label="Close">${ic('x', 18)}</button><div class="sc-art-head-title">${escapeHtml(art.title)}</div><div class="sc-art-nav"><button class="sc-art-prev" ${art.prevXpath ? '' : 'disabled'}>${ic('chevL', 16)} Prev</button><button class="sc-art-next" ${art.nextXpath ? '' : 'disabled'}>Next ${ic('chevR', 16)}</button></div></div><div class="sc-art-body sc-prose">${art.html}</div>`;
+            ov.innerHTML = `<div class="sc-art-head"><button class="sc-art-close" aria-label="关闭">${ic('x', 18)}</button><div class="sc-art-head-title">${escapeHtml(art.title)}</div><div class="sc-art-nav"><button class="sc-art-prev" ${art.prevXpath ? '' : 'disabled'}>${ic('chevL', 16)} 上一个</button><button class="sc-art-next" ${art.nextXpath ? '' : 'disabled'}>下一个 ${ic('chevR', 16)}</button></div></div><div class="sc-art-body sc-prose">${art.html}</div>`;
             ov.style.display = 'flex';
             ov.querySelector('.sc-art-close').onclick = () => { artifactOverlayOpen = false; ov.style.display = 'none'; };
             if (art.prevXpath) ov.querySelector('.sc-art-prev').onclick = () => navArtifact(art.prevXpath);
@@ -1117,7 +1117,7 @@
         }
         async function navArtifact(xpath) {
             try { await authFetch('/api/cdp/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ xpath, text: 'artifact-nav' }) }); lastCascadeHash = null; setTimeout(fetchChat, 400); }
-            catch (e) { showToast('Network error', 'error'); }
+            catch (e) { showToast('网络错误', 'error'); }
         }
 
         async function fetchChat() {
@@ -1146,7 +1146,7 @@
                         const ov = document.getElementById('scArtifactOverlay'); if (ov) ov.style.display = 'none';
                     }
                     if (data.messages.length === 0 && !data.artifact) {
-                        container.innerHTML = `<div class="chat-empty"><span>No messages yet</span></div>`;
+                        container.innerHTML = `<div class="chat-empty"><span>暂无消息</span></div>`;
                     } else {
                         const frag = document.createDocumentFragment();
                         data.messages.forEach(m => frag.appendChild(renderMessage(m)));
@@ -1184,7 +1184,7 @@
                 const active = allConversations.find(c => c.active);
                 if (active) document.getElementById('convoTitle').textContent = active.title;
                 renderConvoList();
-            } catch (e) { showToast('Failed to load conversations', 'error'); }
+            } catch (e) { showToast('加载历史对话失败', 'error'); }
         }
         function renderConvoList() {
             const q = (document.getElementById('convoSearch').value || '').toLowerCase();
@@ -1192,30 +1192,30 @@
             const items = allConversations.filter(c => c.title.toLowerCase().includes(q));
             list.innerHTML = items.map(c =>
                 `<div class="convo-item ${c.active ? 'active' : ''}" onclick="pickConversation('${c.id}')">${escapeHtml(c.title)}</div>`).join('') ||
-                `<div class="convo-empty">No conversations</div>`;
+                `<div class="convo-empty">暂无历史对话</div>`;
         }
         async function pickConversation(id) {
             closeSidebar();
-            showToast('Switching…', 'success');
+            showToast('正在切换对话…', 'success');
             try {
                 const res = await authFetch(`${serverUrl}/api/chat/conversations/switch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
                 const r = await res.json();
                 if (r.success) { lastCascadeHash = null; setTimeout(() => { fetchChat(); loadConversations(); }, 600); }
-                else showToast(r.error || 'Switch failed', 'error');
-            } catch (e) { showToast('Network error', 'error'); }
+                else showToast(r.error || '切换失败', 'error');
+            } catch (e) { showToast('网络错误', 'error'); }
         }
         async function newConversation() {
             closeSidebar();
-            showToast('New conversation…', 'success');
+            showToast('正在新建对话…', 'success');
             try {
                 const res = await authFetch(`${serverUrl}/api/chat/conversations/new`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                 const r = await res.json();
                 if (r.success) {
-                    document.getElementById('convoTitle').textContent = 'New Conversation';
+                    document.getElementById('convoTitle').textContent = '新对话';
                     lastCascadeHash = null;
                     setTimeout(() => { fetchChat(); loadConversations(); }, 600);
-                } else showToast(r.error || 'Failed', 'error');
-            } catch (e) { showToast('Network error', 'error'); }
+                } else showToast(r.error || '新建失败', 'error');
+            } catch (e) { showToast('网络错误', 'error'); }
         }
 
         function simpleHash(str) {
@@ -1245,12 +1245,12 @@
                 const result = await res.json();
                 if (result.success) {
                     input.value = '';
-                    showToast('Sent!', 'success');
+                    showToast('已发送', 'success');
                 } else {
                     throw new Error(result.error);
                 }
             } catch (e) {
-                showToast('Failed to send', 'error');
+                showToast('发送失败', 'error');
             }
         }
 

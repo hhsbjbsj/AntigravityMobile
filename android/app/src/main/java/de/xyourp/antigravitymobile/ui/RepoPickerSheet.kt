@@ -53,10 +53,10 @@ fun RepoPickerSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text("Repository", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text("仓库", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Pick which repo the Files and Git tabs work in.",
+                "选择“文件”和“Git”标签页当前操作的项目仓库。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -66,7 +66,7 @@ fun RepoPickerSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                     Icon(Icons.Filled.FolderOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(10.dp))
-                    Text("No repositories yet — add one below.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("暂无仓库，请在下方添加。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
@@ -85,7 +85,7 @@ fun RepoPickerSheet(
             OutlinedTextField(
                 value = newPath,
                 onValueChange = { newPath = it },
-                label = { Text("Add repo path") },
+                label = { Text("添加仓库路径") },
                 placeholder = { Text("C:/path/to/repo") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -98,7 +98,7 @@ fun RepoPickerSheet(
                 ) {
                     Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Add & switch")
+                    Text("添加并切换")
                 }
             }
         }
@@ -112,7 +112,7 @@ private fun RepoRow(repo: Repo, selected: Boolean, onSelect: () -> Unit, onRemov
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected) {
-            Icon(Icons.Filled.Check, "Current", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Filled.Check, "当前", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         } else {
             Spacer(Modifier.width(20.dp))
         }
@@ -128,8 +128,8 @@ private fun RepoRow(repo: Repo, selected: Boolean, onSelect: () -> Unit, onRemov
             Text(
                 buildString {
                     append(repo.path)
-                    if (!repo.exists) append("  · missing")
-                    else if (!repo.isRepo) append("  · not a git repo")
+                    if (!repo.exists) append("  · 路径不存在")
+                    else if (!repo.isRepo) append("  · 非 Git 仓库")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -138,7 +138,7 @@ private fun RepoRow(repo: Repo, selected: Boolean, onSelect: () -> Unit, onRemov
             )
         }
         IconButton(onClick = onRemove) {
-            Icon(Icons.Filled.DeleteOutline, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Filled.DeleteOutline, "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

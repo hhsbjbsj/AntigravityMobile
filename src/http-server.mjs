@@ -71,7 +71,7 @@ function emitEvent(type, message) {
     // Persist to disk
     try { writeFileSync(getLogFile(), JSON.stringify(event) + '\n', { flag: 'a' }); } catch (e) { }
 }
-emitEvent('info', 'Server starting...');
+emitEvent('info', '服务正在启动...');
 
 // ============================================================================
 // Usage Analytics
@@ -132,24 +132,24 @@ async function promptForAuth() {
         if (pin.length >= 4 && pin.length <= 6 && /^\d+$/.test(pin)) {
             authEnabled = true;
             authPinHash = hashPin(pin);
-            console.log('🔐 Authentication enabled via MOBILE_PIN environment variable');
+            console.log('🔐 已通过环境变量 MOBILE_PIN 启用 PIN 认证');
             return;
         } else {
-            console.log('⚠️ Invalid MOBILE_PIN (must be 4-6 digits). Continuing without auth.');
+            console.log('⚠️ MOBILE_PIN 格式无效（须为 4-6 位数字），将以无认证模式继续启动。');
             return;
         }
     }
 
     // Skip prompt if not running in an interactive terminal
     if (!process.stdin.isTTY) {
-        console.log('ℹ️ Non-interactive mode - auth disabled (set MOBILE_PIN env to enable)');
+        console.log('ℹ️ 非交互模式 — 已关闭 PIN 认证（可设置 MOBILE_PIN 环境变量启用）');
         return;
     }
 
     // Explicitly skip the interactive prompt (used by the IDE auto-start task, whose
     // pseudo-terminal can report isTTY=true and would otherwise hang on input).
     if (process.env.MOBILE_SKIP_AUTH_PROMPT === '1') {
-        console.log('ℹ️ Auto-start mode - skipping auth prompt (set MOBILE_PIN env to enable auth)');
+        console.log('ℹ️ 自动启动模式 — 跳过 PIN 交互提示（可设置 MOBILE_PIN 环境变量启用）');
         return;
     }
 
@@ -161,23 +161,23 @@ async function promptForAuth() {
     const question = (q) => new Promise(resolve => rl.question(q, resolve));
 
     console.log('\n' + '═'.repeat(50));
-    console.log('🔐 Authentication Setup');
+    console.log('🔐 安全认证配置');
     console.log('═'.repeat(50));
 
-    const enableAuth = await question('Enable PIN authentication? (y/N): ');
+    const enableAuth = await question('是否启用 PIN 码登录认证？(y/N): ');
 
     if (enableAuth.toLowerCase() === 'y') {
-        const pin = await question('Enter a 4-6 digit PIN: ');
+        const pin = await question('请输入 4-6 位数字 PIN 码: ');
 
         if (pin.length >= 4 && pin.length <= 6 && /^\d+$/.test(pin)) {
             authEnabled = true;
             authPinHash = hashPin(pin);
-            console.log('✅ Authentication enabled! PIN set successfully.');
+            console.log('✅ PIN 认证已启用！');
         } else {
-            console.log('⚠️ Invalid PIN (must be 4-6 digits). Continuing without auth.');
+            console.log('⚠️ PIN 码无效（须为 4-6 位数字），将以无认证模式继续启动。');
         }
     } else {
-        console.log('ℹ️ Continuing without authentication.');
+        console.log('ℹ️ 已跳过认证，直接启动服务。');
     }
 
     console.log('═'.repeat(50) + '\n');
@@ -1151,7 +1151,7 @@ app.get('/api/screenshots/:filename', (req, res) => {
 app.post('/api/admin/auto-accept/toggle', localhostOnly, (req, res) => {
     const current = Config.getConfig('autoAcceptCommands');
     Config.updateConfig('autoAcceptCommands', !current);
-    emitEvent('config', `Auto-accept commands ${!current ? 'enabled' : 'disabled'}`);
+    emitEvent('config', `自动同意命令已${!current ? '开启' : '关闭'}`);
     res.json({ enabled: !current });
 });
 
@@ -1165,7 +1165,7 @@ app.post('/api/admin/mobile-ui', localhostOnly, (req, res) => {
     if (showAssistTab !== undefined) Config.updateConfig('supervisor.showAssistTab', showAssistTab);
     // Keep dashboard.theme in sync so both config paths agree
     if (theme) Config.updateConfig('dashboard.theme', theme);
-    emitEvent('config', 'Mobile UI settings saved');
+    emitEvent('config', '移动端界面设置已保存');
     res.json({ success: true });
 });
 
@@ -1205,7 +1205,7 @@ app.post('/api/admin/supervisor', localhostOnly, (req, res) => {
     if (contextWindow !== undefined) updates.contextWindow = parseInt(contextWindow) || 8192;
     const current = Config.getConfig('supervisor') || {};
     Config.updateConfig('supervisor', { ...current, ...updates });
-    emitEvent('config', 'Supervisor config saved');
+    emitEvent('config', 'AI 监督者配置已保存');
     res.json({ success: true });
 });
 
@@ -1218,7 +1218,7 @@ app.post('/api/admin/supervisor/toggle', localhostOnly, async (req, res) => {
     } else {
         Supervisor.stop();
     }
-    emitEvent('config', `Supervisor ${!current ? 'enabled' : 'disabled'}`);
+    emitEvent('config', `AI 监督者已${!current ? '开启' : '关闭'}`);
     res.json({ enabled: !current });
 });
 
@@ -1226,7 +1226,7 @@ app.post('/api/admin/supervisor/toggle', localhostOnly, async (req, res) => {
 app.post('/api/admin/supervisor/context', localhostOnly, (req, res) => {
     const { context } = req.body;
     Config.updateConfig('supervisor.projectContext', context || '');
-    emitEvent('config', 'Supervisor project context updated');
+    emitEvent('config', '监督者项目背景已更新');
     res.json({ success: true });
 });
 
@@ -1392,13 +1392,13 @@ app.get('/api/admin/tunnel', localhostOnly, (req, res) => {
 // Start tunnel
 app.post('/api/admin/tunnel/start', localhostOnly, async (req, res) => {
     if (!authEnabled) {
-        return res.status(400).json({ success: false, error: 'PIN authentication must be enabled before starting a remote tunnel. Set a PIN first for security.' });
+        return res.status(400).json({ success: false, error: '启动远程公网隧道前必须先启用 PIN 认证。请先在“服务”页面设置 PIN 码以保障安全。' });
     }
     const result = await Tunnel.startTunnel(HTTP_PORT);
     if (result.success) {
-        emitEvent('success', `Tunnel active: ${result.url}`);
+        emitEvent('success', `远程隧道已启动：${result.url}`);
     } else {
-        emitEvent('error', `Tunnel failed: ${result.error}`);
+        emitEvent('error', `远程隧道启动失败：${result.error}`);
     }
     res.json(result);
 });
@@ -1406,7 +1406,7 @@ app.post('/api/admin/tunnel/start', localhostOnly, async (req, res) => {
 // Stop tunnel
 app.post('/api/admin/tunnel/stop', localhostOnly, (req, res) => {
     const result = Tunnel.stopTunnel();
-    emitEvent('info', 'Tunnel stopped');
+    emitEvent('info', '远程隧道已停止');
     res.json(result);
 });
 
@@ -1492,9 +1492,9 @@ app.get('/api/cdp/targets', async (req, res) => {
 app.post('/api/cdp/click', async (req, res) => {
     try {
         const { xpath, text } = req.body;
-        if (!xpath) return res.status(400).json({ success: false, error: 'Missing xpath' });
+        if (!xpath) return res.status(400).json({ success: false, error: '缺少 xpath 参数' });
         const result = await CDP.clickElementByXPath(xpath);
-        emitEvent('success', `Mobile click: "${text || 'button'}"`);
+        emitEvent('success', `移动端点击: "${text || '按钮'}"`);
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -1577,19 +1577,6 @@ app.post('/api/cdp/focus', async (req, res) => {
         res.json(result);
     } catch (e) {
         res.status(500).json({ error: e.message });
-    }
-});
-
-// Click an element in the IDE by XPath (forwarded from mobile)
-app.post('/api/cdp/click', async (req, res) => {
-    try {
-        const { xpath, text } = req.body;
-        if (!xpath) return res.status(400).json({ error: 'xpath required' });
-
-        const result = await CDP.clickElementByXPath(xpath);
-        res.json(result);
-    } catch (e) {
-        res.status(500).json({ success: false, error: e.message });
     }
 });
 
@@ -1789,28 +1776,22 @@ app.get('/api/quota/raw', localhostOnly, async (req, res) => {
 // Model & Mode Control Endpoints
 // ============================================================================
 
-// Get current model and mode
+// Get current model and mode (dynamically merges live quota models with latest catalog)
 app.get('/api/models', async (req, res) => {
     try {
-        const result = await CDP.getAvailableModels();
+        const quota = await QuotaService.getQuota().catch(() => null);
+        const liveNames = (quota?.available && Array.isArray(quota.models)) ? quota.models.map(m => m.name) : [];
+        const result = await CDP.getAvailableModels(liveNames);
         const modeResult = await CDP.getModelAndMode();
         res.json({
-            models: result.models || [],
+            models: result.models || CDP.KNOWN_MODELS,
             currentModel: modeResult.model || result.current || 'Unknown',
             currentMode: modeResult.mode || 'Unknown'
         });
     } catch (e) {
-        // Return known defaults on error
+        // Return latest known defaults on error
         res.json({
-            models: [
-                'Gemini 3.1 Pro (High)',
-                'Gemini 3.1 Pro (Low)',
-                'Gemini 3 Flash',
-                'Claude Sonnet 4.6',
-                'Claude Sonnet 4.6 (Thinking)',
-                'Claude Opus 4.6 (Thinking)',
-                'GPT-OSS 120B (Medium)'
-            ],
+            models: CDP.KNOWN_MODELS,
             currentModel: 'Unknown',
             currentMode: 'Unknown',
             error: e.message
@@ -2102,14 +2083,15 @@ app.post('/api/account/switch', async (req, res) => {
     try {
         const profile = req.body?.profile || req.query?.profile || 'default';
         const exe = findAntigravityExe('app');
-        if (!exe) return res.status(404).json({ success: false, error: 'Antigravity.exe not found' });
+        if (!exe) return res.status(404).json({ success: false, error: '未找到 Antigravity.exe，请在配置向导中设置路径' });
 
         // Terminate existing Antigravity processes
         spawn('taskkill', ['/F', '/IM', 'Antigravity.exe'], { windowsHide: true });
 
         await new Promise(r => setTimeout(r, 2000));
 
-        const args = [];
+        const cdpPort = Config.getConfig('devices')?.find(d => d.active)?.cdpPort || 9333;
+        const args = [`--remote-debugging-port=${cdpPort}`];
         if (profile === '2' || profile === 'account2') {
             const dataDir = join(process.env.APPDATA, 'Antigravity_Account2');
             args.push(`--user-data-dir=${dataDir}`);
@@ -2117,7 +2099,13 @@ app.post('/api/account/switch', async (req, res) => {
 
         spawn(exe, args, { detached: true, stdio: 'ignore' }).unref();
 
-        res.json({ success: true, activeProfile: profile });
+        // Reset cached CDP port, chat stream, and quota connection so bridge re-attaches cleanly
+        ChatStream.stopChatStream();
+        CDP.resetPort();
+        QuotaService.clearCache();
+        emitEvent('device', `已远程切换 Antigravity 账号配置：${profile === 'default' ? '默认主账号' : '备用账号 2'}（CDP 端口 ${cdpPort}）`);
+
+        res.json({ success: true, activeProfile: profile, cdpPort });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }
@@ -2471,10 +2459,19 @@ app.get('/api/files/content', (req, res) => {
         }
 
         const ext = extname(filePath).toLowerCase();
-        const textExtensions = ['.txt', '.md', '.js', '.mjs', '.ts', '.json', '.html', '.css', '.py', '.sh', '.bat', '.yml', '.yaml', '.xml', '.csv', '.log', '.env', '.gitignore'];
+        const textExtensions = [
+            '.txt', '.md', '.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx', '.json', '.jsonc',
+            '.html', '.htm', '.css', '.scss', '.less', '.vue', '.svelte', '.py', '.sh', '.bat',
+            '.cmd', '.ps1', '.yml', '.yaml', '.toml', '.xml', '.svg', '.csv', '.log', '.env',
+            '.gitignore', '.gitattributes', '.editorconfig', '.kt', '.kts', '.java', '.gradle',
+            '.properties', '.rs', '.go', '.c', '.cpp', '.h', '.hpp', '.cs', '.php', '.rb',
+            '.sql', '.graphql', '.ini', '.cfg', '.conf', '.dockerfile', '.lock', ''
+        ];
+        const knownTextNames = ['dockerfile', 'makefile', 'license', 'readme', 'procfile'];
+        const baseLower = basename(filePath).toLowerCase();
 
-        if (!textExtensions.includes(ext)) {
-            return res.status(400).json({ error: 'Binary file - cannot display', extension: ext });
+        if (!textExtensions.includes(ext) && !knownTextNames.includes(baseLower)) {
+            return res.status(400).json({ error: '二进制文件 — 无法直接预览', extension: ext });
         }
 
         const content = readFileSync(filePath, 'utf-8');
@@ -2513,10 +2510,19 @@ app.post('/api/files/save', (req, res) => {
         }
 
         const ext = extname(filePath).toLowerCase();
-        const textExtensions = ['.txt', '.md', '.js', '.mjs', '.ts', '.json', '.html', '.css', '.py', '.sh', '.bat', '.yml', '.yaml', '.xml', '.csv', '.log', '.env', '.gitignore'];
+        const textExtensions = [
+            '.txt', '.md', '.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx', '.json', '.jsonc',
+            '.html', '.htm', '.css', '.scss', '.less', '.vue', '.svelte', '.py', '.sh', '.bat',
+            '.cmd', '.ps1', '.yml', '.yaml', '.toml', '.xml', '.svg', '.csv', '.log', '.env',
+            '.gitignore', '.gitattributes', '.editorconfig', '.kt', '.kts', '.java', '.gradle',
+            '.properties', '.rs', '.go', '.c', '.cpp', '.h', '.hpp', '.cs', '.php', '.rb',
+            '.sql', '.graphql', '.ini', '.cfg', '.conf', '.dockerfile', ''
+        ];
+        const knownTextNames = ['dockerfile', 'makefile', 'license', 'readme', 'procfile'];
+        const baseLower = basename(filePath).toLowerCase();
 
-        if (!textExtensions.includes(ext)) {
-            return res.status(400).json({ error: 'Cannot edit binary files' });
+        if (!textExtensions.includes(ext) && !knownTextNames.includes(baseLower)) {
+            return res.status(400).json({ error: '无法编辑二进制文件' });
         }
 
         writeFileSync(filePath, content, 'utf-8');
@@ -2901,7 +2907,7 @@ async function startServer() {
         for (const [name, entries] of Object.entries(nets)) {
             for (const net of entries || []) {
                 if (net.family !== 'IPv4' || net.internal) continue;
-                const isTs = name.toLowerCase().includes('tailscale') || /^100\./.test(net.address);
+                const isTs = name.toLowerCase().includes('tailscale') || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(net.address);
                 if (isTs && !tailscaleIP) tailscaleIP = net.address;
                 else if (net.address.startsWith('192.168.') && !net.address.endsWith('.1') && !lanIP) lanIP = net.address;
             }
@@ -2909,20 +2915,22 @@ async function startServer() {
 
         console.log(`
 ╔════════════════════════════════════════════════════════╗
-║       📱 Antigravity Mobile Bridge                     ║
+║       📱 Antigravity Mobile 桥接服务 (中文版)           ║
 ╠════════════════════════════════════════════════════════╣
-║  🏠 Home Wi-Fi URL:  http://${(lanIP || '127.0.0.1')}:${HTTP_PORT}
-║  🌐 Tailscale URL:   http://${(tailscaleIP || 'N/A')}:${HTTP_PORT}
-║  💻 Local PC:        http://localhost:${HTTP_PORT}
-║  ⚙️  Admin:           http://localhost:${HTTP_PORT}/admin
-║  🔐 Auth:            ${authEnabled ? 'ENABLED' : 'Disabled (Frictionless)'}
+║  🏠 局域网访问:      http://${(lanIP || '127.0.0.1')}:${HTTP_PORT}
+║  🌐 Tailscale 访问:  http://${(tailscaleIP || '未检测到')}:${HTTP_PORT}
+║  💻 本机访问:        http://localhost:${HTTP_PORT}
+║  ⚙️  管理后台:        http://localhost:${HTTP_PORT}/admin
+║  🧙 配置向导:        http://localhost:${HTTP_PORT}/setup
+║  👤 切换账号:        http://${(tailscaleIP || lanIP || 'localhost')}:${HTTP_PORT}/switch
+║  🔐 安全认证:        ${authEnabled ? '已启用 PIN 码' : '已关闭（局域网/Tailscale 直连）'}
 ╚════════════════════════════════════════════════════════╝
 `);
 
         // Start workspace auto-detection
         startWorkspacePolling();
 
-        ChatStream.setAutoAcceptCallback((label) => emitEvent('success', `Auto-accepted: "${label}"`));
+        ChatStream.setAutoAcceptCallback((label) => emitEvent('success', `已自动同意: "${label}"`));
         ChatStream.setDebugCallback((msg) => {
             // Only log actionable events, skip noisy polling messages
             if (msg.startsWith('Buttons found') || msg.startsWith('No accept button')) return;
@@ -2944,7 +2952,7 @@ async function startServer() {
         const supervisorConfig = Config.getConfig('supervisor') || {};
         if (supervisorConfig.enabled) {
             Supervisor.start();
-            emitEvent('supervisor', 'Supervisor auto-started');
+            emitEvent('supervisor', 'AI 监督器已自动启动');
         }
 
         // Auto-start chat stream with retry (CDP may not be ready immediately)
@@ -2963,17 +2971,17 @@ async function startServer() {
                         }
                     }, 2000);
                     if (result?.success) {
-                        emitEvent('success', 'Chat stream connected');
+                        emitEvent('success', '对话流已连接');
                         return;
                     }
                 } catch (e) { }
                 await new Promise(r => setTimeout(r, delayMs));
             }
-            emitEvent('info', 'Chat stream: CDP not available after retries');
+            emitEvent('info', '对话流：多次重试后仍未检测到 CDP 连接');
         };
         setTimeout(() => startChatStreamWithRetry(), 3000);
 
-        emitEvent('success', `HTTP server listening on port ${HTTP_PORT}`);
+        emitEvent('success', `HTTP 服务已启动，监听端口 ${HTTP_PORT}`);
     });
 
     // Optional HTTPS server

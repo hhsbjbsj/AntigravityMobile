@@ -1,13 +1,8 @@
 @echo off
+chcp 65001 >nul
 REM ============================================================================
-REM  Launch the Antigravity 2.0 desktop app with CDP on a FIXED port 9333.
-REM
-REM  NOTE: usually you do NOT need this - the 2.0 app already enables remote
-REM  debugging on a random port that the bridge auto-discovers via its
-REM  DevToolsActivePort file. Use this only if you want a stable, known port.
-REM
-REM  IMPORTANT: fully QUIT Antigravity first - the flag is ignored if an
-REM  instance is already running.
+REM  使用固定端口 9333 启动 Antigravity 桌面端远程调试 (CDP)
+REM  注意：请先彻底退出已运行的 Antigravity，否则调试参数会被忽略
 REM ============================================================================
-echo Launching Antigravity 2.0 with remote debugging on port 9333 ...
+echo 正在以远程调试模式（端口 9333）启动 Antigravity...
 start "" "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe" --remote-debugging-port=9333

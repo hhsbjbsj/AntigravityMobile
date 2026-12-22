@@ -1,27 +1,26 @@
 @echo off
+chcp 65001 >nul
 REM ============================================================================
-REM  Antigravity Mobile - Bridge launcher
-REM  Starts the HTTP + WebSocket bridge on port 5000 (0.0.0.0, Tailscale-reachable).
-REM  Leave this window open; close it to stop the bridge.
+REM  Antigravity Mobile - 桥接服务启动脚本
+REM  在端口 5000 (0.0.0.0) 启动 HTTP + WebSocket 桥接服务，供局域网/Tailscale 访问
 REM ============================================================================
-title Antigravity Mobile Bridge
+title Antigravity Mobile 桥接服务
 cd /d "%~dp0.."
 
-REM Skip the interactive PIN prompt (Tailscale is the security boundary).
+REM 跳过交互式 PIN 提示（Tailscale 本身作为安全边界）
 set MOBILE_SKIP_AUTH_PROMPT=1
 
 echo.
-echo   Starting Antigravity Mobile bridge on http://0.0.0.0:5000
-echo   Phone connects to your Tailscale IP on port 5000
-echo   (Keep this window open. Close it to stop the bridge.)
+echo   正在启动 Antigravity Mobile 桥接服务 (http://0.0.0.0:5000)
+echo   手机端可通过 Tailscale IP 或局域网 IP 的 5000 端口连接
+echo   （请保持此窗口开启，关闭窗口将停止服务）
 echo.
 
 node src\http-server.mjs
 
 echo.
-echo   Bridge stopped.
-REM When launched by desktop-helper.exe (MOBILE_SUPERVISED=1) skip the pause so
-REM the helper can detect the exit and relaunch. Manual double-click still pauses.
+echo   桥接服务已停止。
+REM 由 desktop-helper.exe 托管启动时 (MOBILE_SUPERVISED=1) 跳过 pause 以便自动拉起
 if "%MOBILE_SUPERVISED%"=="1" exit /b
-echo   Press any key to close.
+echo   按任意键关闭窗口。
 pause >nul

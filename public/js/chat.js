@@ -51,7 +51,7 @@
                 container.innerHTML = `
                     <div class="chat-empty">
                         <span class="icon">💬</span>
-                        <span>Chat messages will appear here</span>
+                        <span>对话消息将显示在这里</span>
                     </div>
                 `;
                 return;
@@ -91,12 +91,12 @@
                 const result = await res.json();
                 if (result.success) {
                     input.value = '';
-                    showToast('Sent!', 'success');
+                    showToast('已发送', 'success');
                 } else {
                     throw new Error(result.error);
                 }
             } catch (e) {
-                showToast('Failed to send', 'error');
+                showToast('发送失败', 'error');
             }
         }
 
@@ -115,7 +115,7 @@
                 feed.innerHTML = `
                     <div style="text-align: center; padding: 60px 20px; color: var(--text-muted);">
                         <div style="font-size: 48px; margin-bottom: 12px; opacity: 0.4;">📭</div>
-                        <p>No activity yet</p>
+                        <p>暂无活动记录</p>
                     </div>
                 `;
                 return;

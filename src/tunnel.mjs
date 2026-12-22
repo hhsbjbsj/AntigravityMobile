@@ -27,7 +27,7 @@ let startingUp = false;
 export function startTunnel(port, timeoutMs = 30000) {
     return new Promise((resolve) => {
         if (tunnelProcess) {
-            return resolve({ success: false, error: 'Tunnel already running', url: tunnelUrl });
+            return resolve({ success: false, error: '隧道已在运行中', url: tunnelUrl });
         }
 
         startingUp = true;
@@ -41,7 +41,7 @@ export function startTunnel(port, timeoutMs = 30000) {
             });
         } catch (e) {
             startingUp = false;
-            tunnelError = 'cloudflared not found. Install it from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/';
+            tunnelError = '未找到 cloudflared。请先前往 https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ 下载安装。';
             return resolve({ success: false, error: tunnelError });
         }
 
@@ -51,7 +51,7 @@ export function startTunnel(port, timeoutMs = 30000) {
                 resolved = true;
                 startingUp = false;
                 if (!tunnelUrl) {
-                    tunnelError = 'Timed out waiting for tunnel URL';
+                    tunnelError = '等待隧道地址超时';
                     resolve({ success: false, error: tunnelError });
                 }
             }
@@ -69,7 +69,7 @@ export function startTunnel(port, timeoutMs = 30000) {
                 tunnelUrl = urlMatch[1];
                 tunnelError = null;
                 clearTimeout(timer);
-                console.log(`🌐 Tunnel active: ${tunnelUrl}`);
+                console.log(`🌐 公网隧道已启动: ${tunnelUrl}`);
                 resolve({ success: true, url: tunnelUrl });
             }
         };
@@ -80,8 +80,8 @@ export function startTunnel(port, timeoutMs = 30000) {
         tunnelProcess.on('error', (err) => {
             startingUp = false;
             tunnelError = err.code === 'ENOENT'
-                ? 'cloudflared not found. Install it from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/'
-                : `Tunnel error: ${err.message}`;
+                ? '未找到 cloudflared。请先前往 https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ 下载安装。'
+                : `隧道错误: ${err.message}`;
             tunnelProcess = null;
             if (!resolved) {
                 resolved = true;
@@ -98,11 +98,11 @@ export function startTunnel(port, timeoutMs = 30000) {
             if (!resolved) {
                 resolved = true;
                 clearTimeout(timer);
-                tunnelError = `cloudflared exited with code ${code}`;
+                tunnelError = `cloudflared 异常退出（退出码 ${code}）`;
                 resolve({ success: false, error: tunnelError });
             } else if (wasRunning) {
-                console.log('🌐 Tunnel disconnected');
-                tunnelError = 'Tunnel process exited unexpectedly';
+                console.log('🌐 公网隧道已断开');
+                tunnelError = '隧道进程意外退出';
             }
         });
     });
@@ -132,7 +132,7 @@ export function stopTunnel() {
     tunnelUrl = null;
     tunnelError = null;
     startingUp = false;
-    console.log('🌐 Tunnel stopped');
+    console.log('🌐 公网隧道已停止');
     return { success: true };
 }
 

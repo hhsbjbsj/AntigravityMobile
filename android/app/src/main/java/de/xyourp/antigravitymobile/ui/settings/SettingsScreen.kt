@@ -52,10 +52,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Connection settings") },
+                title = { Text("连接设置") },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close settings")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "关闭设置")
                     }
                 },
             )
@@ -66,7 +66,7 @@ fun SettingsScreen(
                 .imePadding().padding(20.dp),
         ) {
             Text(
-                "Point the app at your laptop's Tailscale IP. The Antigravity Mobile bridge runs on a single port (default 5000) for both HTTP and WebSocket — Tailscale provides the security, so there's no login.",
+                "填写电脑的局域网或 Tailscale IP。Antigravity 移动版桥接服务使用同一端口（默认 5000）同时提供 HTTP 与 WebSocket 服务。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -75,7 +75,7 @@ fun SettingsScreen(
             OutlinedTextField(
                 value = state.host,
                 onValueChange = vm::onHost,
-                label = { Text("Tailscale IP") },
+                label = { Text("电脑 IP（局域网 / Tailscale）") },
                 placeholder = { Text("100.x.x.x") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -87,7 +87,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = state.restPort,
                     onValueChange = vm::onRestPort,
-                    label = { Text("REST port") },
+                    label = { Text("REST 端口") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
@@ -95,7 +95,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = state.wsPort,
                     onValueChange = vm::onWsPort,
-                    label = { Text("WebSocket port") },
+                    label = { Text("WebSocket 端口") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
@@ -103,7 +103,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Tip: this bridge serves both on the same port, so REST and WebSocket are usually identical.",
+                "提示：桥接服务使用同一端口提供 HTTP 与 WebSocket，因此两个端口通常保持一致。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -118,9 +118,9 @@ fun SettingsScreen(
                 if (state.test == TestResult.Testing) {
                     CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Testing…")
+                    Text("正在测试…")
                 } else {
-                    Text("Test Connection")
+                    Text("测试连接")
                 }
             }
 
@@ -132,13 +132,13 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            Text("Remote Control Pairing", style = MaterialTheme.typography.titleMedium)
+            Text("远程控制配对", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             if (state.paired) {
-                ResultLine("This device is paired — full desktop control enabled.", ok = true)
+                ResultLine("当前设备已配对，已启用完整远程桌面控制权限。", ok = true)
             } else {
                 Text(
-                    "Enter the 6-digit code shown in the bridge console on your PC to allow this device to control the desktop.",
+                    "输入电脑桥接控制台显示的 6 位配对码，授权本设备远程操控桌面。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -146,7 +146,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = state.pairCode,
                     onValueChange = { vm.onPairCode(it) },
-                    label = { Text("Pairing code") },
+                    label = { Text("配对码") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -159,9 +159,9 @@ fun SettingsScreen(
                     if (state.pairing) {
                         CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("Pairing…")
+                        Text("正在配对…")
                     } else {
-                        Text("Pair Device")
+                        Text("配对设备")
                     }
                 }
                 state.pairError?.let { ResultLine(it, ok = false) }
@@ -170,14 +170,14 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
 
             // Clipboard sync (moved here from the top-bar overflow menu).
-            Text("Clipboard", style = MaterialTheme.typography.titleMedium)
+            Text("剪贴板同步", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { vm.pushClipboard(ctx) }, modifier = Modifier.weight(1f)) {
-                    Text("Send to PC")
+                    Text("发送到电脑")
                 }
                 OutlinedButton(onClick = { vm.pullClipboard(ctx) }, modifier = Modifier.weight(1f)) {
-                    Text("Copy from PC")
+                    Text("从电脑复制")
                 }
             }
             state.clipboardMessage?.let {
@@ -192,7 +192,7 @@ fun SettingsScreen(
                 enabled = state.host.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Save")
+                Text("保存")
             }
         }
     }

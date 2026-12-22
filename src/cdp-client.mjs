@@ -514,11 +514,41 @@ export async function injectAndSubmit(text) {
     const client = await connectToTarget(target);
 
     try {
+        // Focus the Antigravity 2.x/IDE composer input box first so Input.insertText lands reliably
+        await client.send('Runtime.evaluate', {
+            expression: `
+                (function() {
+                    const box = document.getElementById('antigravity.agentSidePanelInputBox');
+                    if (box) {
+                        const inner = box.querySelector('[contenteditable="true"], textarea') || box;
+                        inner.focus();
+                        inner.click();
+                        return true;
+                    }
+                    const sels = [
+                        '[data-testid="conversation-view"] [contenteditable="true"]',
+                        '[data-testid="conversation-view"] textarea',
+                        'div[contenteditable="true"]',
+                        'textarea.inputarea',
+                        'textarea'
+                    ];
+                    for (const s of sels) {
+                        const el = document.querySelector(s);
+                        if (el) { el.focus(); el.click(); return true; }
+                    }
+                    return false;
+                })()
+            `,
+            returnByValue: true
+        }).catch(() => {});
+
+        await new Promise(r => setTimeout(r, 80));
+
         // Use insertText for bulk text (more reliable)
         await client.send('Input.insertText', { text });
 
         // Small delay
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise(r => setTimeout(r, 60));
 
         // Press Enter
         await client.send('Input.dispatchKeyEvent', {
@@ -1154,26 +1184,31 @@ export async function getModelAndMode() {
                     (function() {
                         let model = null;
                         let mode = null;
+
+                        // Priority 1: Durable Antigravity 2.x ARIA hook
+                        const ml = document.querySelector('[aria-label^="Select model, current:"]');
+                        if (ml) {
+                            model = (ml.getAttribute('aria-label') || '').replace('Select model, current:', '').trim();
+                        }
                         
-                        // Look for model selector - it's a P or SPAN with class containing "ellipsis"
-                        // The text is like "Claude Opus 4.6 (Thinking)" without chevron
+                        // Look for model selector - P/SPAN/BUTTON matching current Antigravity model catalog
                         const allElements = document.querySelectorAll('p, span, div, button');
                         
                         for (const el of allElements) {
                             const text = (el.innerText || el.textContent || '').trim();
                             
                             // Skip empty or very long text (min 4 chars for "Fast")
-                            if (text.length < 4 || text.length > 50) continue;
+                            if (text.length < 4 || text.length > 60) continue;
                             
-                            // Check for model patterns (Claude/Gemini/GPT + variant)
-                            if (!model && /^(claude|gemini|gpt)/i.test(text) && 
-                                /(opus|sonnet|flash|pro|thinking|high|low|medium)/i.test(text)) {
+                            // Check for model patterns (Gemini 4 Neon/Carbon/Helium/Hydrogen/Argon, Orchestrator, Claude 5.5/4.6, GPT)
+                            if (!model && (/^(orchestrator)/i.test(text) ||
+                                (/^(claude|gemini|gpt)/i.test(text) &&
+                                /(neon|carbon|helium|hydrogen|argon|orchestrator|opus|sonnet|flash|pro|thinking|high|low|medium|extra|xhigh)/i.test(text)))) {
                                 model = text;
                             }
                             
                             // Check for mode - take first match (selected mode appears before dropdown)
-                            // The selected mode is typically the first occurrence in DOM order
-                            if (!mode && /^(planning|fast)$/i.test(text)) {
+                            if (!mode && /^(planning|fast|auto|agent)$/i.test(text)) {
                                 mode = text;
                             }
                             
@@ -1220,32 +1255,49 @@ export async function getModelAndMode() {
 }
 
 /**
+ * Latest Antigravity model catalog (updated for Antigravity 2.42+ / Dec 2026)
+ */
+export const KNOWN_MODELS = [
+    'Orchestrator',
+    'Gemini Neon (High)',
+    'Gemini Neon (Medium)',
+    'Gemini Neon (Low)',
+    'Gemini Neon (Extra)',
+    'Gemini Carbon (High)',
+    'Gemini Carbon (Medium)',
+    'Gemini Helium (High)',
+    'Gemini Helium (Medium)',
+    'Gemini Hydrogen (High)',
+    'Claude Sonnet 5.5 (Thinking)',
+    'Claude Opus 5.5 (Thinking)',
+];
+
+/**
  * Get list of available models
  * Returns: { models: string[], current: string }
- * Note: Returns hardcoded list since dynamic scraping was picking up wrong UI elements
+ * Merges live models (e.g. from QuotaService) with KNOWN_MODELS so new releases appear automatically.
  */
-export async function getAvailableModels() {
-    // Known models for Antigravity - these are the models the IDE supports
-    const knownModels = [
-        'Gemini 3.1 Pro (High)',
-        'Gemini 3.1 Pro (Low)',
-        'Gemini 3 Flash',
-        'Claude Sonnet 4.6',
-        'Claude Sonnet 4.6 (Thinking)',
-        'Claude Opus 4.6 (Thinking)',
-        'GPT-OSS 120B (Medium)'
-    ];
+export async function getAvailableModels(liveModelNames = []) {
+    const merged = [...KNOWN_MODELS];
+    for (const name of liveModelNames || []) {
+        if (name && !merged.some(m => m.toLowerCase() === name.toLowerCase())) {
+            merged.push(name);
+        }
+    }
 
     // Get current model/mode from the actual UI
     try {
         const current = await getModelAndMode();
+        if (current.model && current.model !== 'Unknown' && !merged.some(m => m.toLowerCase() === current.model.toLowerCase())) {
+            merged.unshift(current.model);
+        }
         return {
-            models: knownModels,
+            models: merged,
             current: current.model || 'Unknown'
         };
     } catch (e) {
         return {
-            models: knownModels,
+            models: merged,
             current: 'Unknown'
         };
     }
@@ -1307,27 +1359,25 @@ export async function setModel(modelName) {
                         // If we can't find cascade-related elements, this might be the wrong context, 
                         // but we should still try to find the model button just in case.
                         
-                        // Find model selector button - look for P with ellipsis class containing model name
-                        // OR looking for specific button-like elements that contain model keywords
-                        let modelButton = null;
+                        // Priority 1: Antigravity 2.x durable ARIA selector
+                        let modelButton = document.querySelector('[aria-label^="Select model, current:"]');
                         const allElements = document.querySelectorAll('button, div[role="button"], p, span');
                         
-                        // Common model keywords to identify the button
-                        const modelKeywords = ['gemini', 'claude', 'gpt', 'opus', 'sonnet', 'flash', 'model'];
+                        // Common model keywords to identify the button & dropdown options
+                        const modelKeywords = ['gemini', 'claude', 'gpt', 'opus', 'sonnet', 'flash', 'neon', 'carbon', 'helium', 'hydrogen', 'argon', 'orchestrator', 'model'];
                         
-                        for (const el of allElements) {
-                            const text = (el.innerText || '').trim().toLowerCase();
-                            // Skip if too short or too long
-                            if (text.length < 3 || text.length > 60) continue;
-                            
-                            if (modelKeywords.some(k => text.includes(k))) {
-                                // Found a potential label/text. Find its clickable parent or itself.
-                                const clickable = el.closest('button') || el.closest('[role="button"]') || el;
-                                // If it's just a P tag with no clickable role/tag, it might not be the trigger,
-                                // but often in this UI the P tag itself receives the click or is inside a div that does.
-                                modelButton = clickable;
-                                console.log('[MobileSetModel] Found model button:', text);
-                                break;
+                        if (!modelButton) {
+                            for (const el of allElements) {
+                                const text = (el.innerText || '').trim().toLowerCase();
+                                // Skip if too short or too long
+                                if (text.length < 3 || text.length > 60) continue;
+                                
+                                if (modelKeywords.some(k => text.includes(k))) {
+                                    const clickable = el.closest('button') || el.closest('[role="button"]') || el;
+                                    modelButton = clickable;
+                                    console.log('[MobileSetModel] Found model button:', text);
+                                    break;
+                                }
                             }
                         }
                         

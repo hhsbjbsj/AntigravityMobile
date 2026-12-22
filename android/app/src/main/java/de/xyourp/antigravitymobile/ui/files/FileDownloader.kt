@@ -31,7 +31,7 @@ object FileDownloader {
 
     suspend fun download(context: Context, api: ApiClient, items: List<FileItem>): DownloadResult =
         withContext(Dispatchers.IO) {
-            if (items.isEmpty()) return@withContext DownloadResult(false, "Nothing selected")
+            if (items.isEmpty()) return@withContext DownloadResult(false, "未选择任何项目")
             ensureChannel(context)
 
             val asZip = items.size > 1 || items.any { it.isDirectory }
@@ -43,26 +43,26 @@ object FileDownloader {
             val mime = if (asZip) "application/zip" else mimeOf(fileName)
             val notifId = fileName.hashCode()
 
-            notifyProgress(context, notifId, "Downloading $fileName…")
+            notifyProgress(context, notifId, "正在下载 $fileName…")
             try {
                 val response = if (asZip) api.openZipDownload(items.map { it.path })
                 else api.openFileDownload(items.first().path)
 
                 response.use { resp ->
                     if (!resp.isSuccessful) {
-                        val msg = "Download failed (HTTP ${resp.code})"
+                        val msg = "下载失败（HTTP ${resp.code}）"
                         notifyDone(context, notifId, null, null, msg)
                         return@withContext DownloadResult(false, msg)
                     }
                     val uri = saveToDownloads(context, fileName, mime) { out ->
                         resp.body?.byteStream()?.use { it.copyTo(out) }
-                            ?: throw IllegalStateException("Empty response")
+                            ?: throw IllegalStateException("响应内容为空")
                     }
-                    notifyDone(context, notifId, uri, mime, "Saved $fileName to Downloads")
-                    DownloadResult(true, "Saved $fileName to Downloads")
+                    notifyDone(context, notifId, uri, mime, "已保存 $fileName 到下载目录")
+                    DownloadResult(true, "已保存 $fileName 到下载目录")
                 }
             } catch (e: Exception) {
-                val msg = "Download failed: ${e.message ?: "unknown error"}"
+                val msg = "下载失败：${e.message ?: "未知错误"}"
                 notifyDone(context, notifId, null, null, msg)
                 DownloadResult(false, msg)
             }
@@ -82,10 +82,10 @@ object FileDownloader {
         }
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val uri = resolver.insert(collection, values)
-            ?: throw IllegalStateException("Couldn't create download entry")
+            ?: throw IllegalStateException("无法创建下载项")
         try {
             resolver.openOutputStream(uri)?.use { write(it) }
-                ?: throw IllegalStateException("Couldn't open output stream")
+                ?: throw IllegalStateException("无法打开写入流")
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -105,8 +105,8 @@ object FileDownloader {
     private fun ensureChannel(context: Context) {
         NotificationManagerCompat.from(context).createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
-                .setName("File downloads")
-                .setDescription("Files sent from the remote PC to this device")
+                .setName("文件下载")
+                .setDescription("从远程电脑下载到此设备的文件")
                 .build()
         )
     }
@@ -114,7 +114,7 @@ object FileDownloader {
     private fun notifyProgress(context: Context, id: Int, text: String) {
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_agent)
-            .setContentTitle("Antigravity")
+            .setContentTitle("Antigravity 移动版")
             .setContentText(text)
             .setOngoing(true)
             .setProgress(0, 0, true)
@@ -126,7 +126,7 @@ object FileDownloader {
     private fun notifyDone(context: Context, id: Int, uri: Uri?, mime: String?, text: String) {
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_agent)
-            .setContentTitle("Antigravity")
+            .setContentTitle("Antigravity 移动版")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(false)

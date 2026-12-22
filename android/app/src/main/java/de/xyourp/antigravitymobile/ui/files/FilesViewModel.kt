@@ -75,7 +75,7 @@ class FilesViewModel(private val repo: AppRepository) : ViewModel() {
                         )
                     }
                 }
-                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "Failed to list files") }
+                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "读取文件列表失败") }
         }
     }
 
@@ -101,10 +101,10 @@ class FilesViewModel(private val repo: AppRepository) : ViewModel() {
                     if (r.content != null) {
                         _state.value = _state.value.copy(openFile = r, fileLoading = false)
                     } else {
-                        _state.value = _state.value.copy(fileLoading = false, fileError = r.error ?: "Cannot open file")
+                        _state.value = _state.value.copy(fileLoading = false, fileError = r.error ?: "无法打开文件")
                     }
                 }
-                .onFailure { _state.value = _state.value.copy(fileLoading = false, fileError = it.message ?: "Failed to open file") }
+                .onFailure { _state.value = _state.value.copy(fileLoading = false, fileError = it.message ?: "打开文件失败") }
         }
     }
 
@@ -159,10 +159,10 @@ class FilesViewModel(private val repo: AppRepository) : ViewModel() {
             val result = runCatching { repo.api.uploadFiles(dir, parts) }.getOrNull()
             _state.value = _state.value.copy(downloading = false)
             if (result?.success == true) {
-                _messages.tryEmit("Uploaded ${result.saved.size} file(s) to the PC")
+                _messages.tryEmit("已上传 ${result.saved.size} 个文件到电脑")
                 refresh()
             } else {
-                _messages.tryEmit("Upload failed" + (result?.error?.let { ": $it" } ?: ""))
+                _messages.tryEmit("上传失败" + (result?.error?.let { "：$it" } ?: ""))
             }
         }
     }

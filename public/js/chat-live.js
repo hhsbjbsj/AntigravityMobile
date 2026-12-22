@@ -20,14 +20,16 @@
                 console.log('[Debug] Models API response:', data);
 
                 availableModels = data.models || [];
-                currentModel = data.currentModel || 'Unknown';
+                currentModel = data.currentModel || '未知模型';
                 currentMode = data.currentMode || 'Planning';
 
                 console.log('[Debug] Setting model:', currentModel, 'mode:', currentMode);
 
                 // Update UI
-                document.getElementById('currentModelLabel').textContent = currentModel;
-                document.getElementById('currentModeLabel').textContent = currentMode.replace(/\s+/g, ' ').split(' ')[0];
+                document.getElementById('currentModelLabel').textContent = currentModel === 'Unknown' ? '未知模型' : currentModel;
+                const modeWord = currentMode.replace(/\s+/g, ' ').split(' ')[0];
+                const modeDisplay = { Planning: '规划模式', Fast: '快速模式', Auto: '自动模式' }[modeWord] || modeWord;
+                document.getElementById('currentModeLabel').textContent = modeDisplay;
 
                 // Populate model list
                 const modelList = document.getElementById('modelList');
@@ -55,7 +57,7 @@
                 console.log('[Debug] Models loaded:', availableModels.length);
             } catch (e) {
                 console.log('[Debug] Failed to load models:', e);
-                document.getElementById('currentModelLabel').textContent = 'Not connected';
+                document.getElementById('currentModelLabel').textContent = '未连接';
             }
         }
 
@@ -95,7 +97,7 @@
         async function selectModel(modelName) {
             console.log('[selectModel] Requesting model change to:', modelName);
             closeAllDropdowns();
-            document.getElementById('currentModelLabel').textContent = 'Changing...';
+            document.getElementById('currentModelLabel').textContent = '切换中...';
 
             try {
                 const res = await authFetch('/api/models/set', {
@@ -112,16 +114,16 @@
                 if (result.success) {
                     currentModel = result.selected || modelName;
                     document.getElementById('currentModelLabel').textContent = currentModel;
-                    showToast(`Model: ${currentModel}`, 'success');
+                    showToast(`已切换模型：${currentModel}`, 'success');
                     console.log('[selectModel] Success! Model set to:', currentModel);
                 } else {
                     document.getElementById('currentModelLabel').textContent = currentModel;
-                    showToast(result.error || 'Failed to change model', 'error');
+                    showToast(result.error || '切换模型失败', 'error');
                     console.log('[selectModel] Failed:', result.error);
                 }
             } catch (e) {
                 document.getElementById('currentModelLabel').textContent = currentModel;
-                showToast('Network error', 'error');
+                showToast('网络错误', 'error');
                 console.log('[selectModel] Network error:', e);
             }
         }
@@ -145,12 +147,14 @@
 
                 if (result.success) {
                     currentMode = modeName;
-                    document.getElementById('currentModeLabel').textContent = modeName;
-                    showToast(`Mode: ${modeName}`, 'success');
+                    const modeDisplay = { Planning: '规划模式', Fast: '快速模式', Auto: '自动模式' }[modeName] || modeName;
+                    document.getElementById('currentModeLabel').textContent = modeDisplay;
+                    showToast(`已切换模式：${modeDisplay}`, 'success');
                     console.log('[selectMode] Success! Mode set to:', modeName);
                 } else {
-                    document.getElementById('currentModeLabel').textContent = currentMode;
-                    showToast(result.error || 'Failed to change mode', 'error');
+                    const prevDisplay = { Planning: '规划模式', Fast: '快速模式', Auto: '自动模式' }[currentMode] || currentMode;
+                    document.getElementById('currentModeLabel').textContent = prevDisplay;
+                    showToast(result.error || '切换模式失败', 'error');
                     console.log('[selectMode] Failed:', result.error);
                     if (result.candidatesFound) {
                         console.log('[selectMode] Candidates found:', result.candidatesFound);
@@ -161,7 +165,7 @@
                 }
             } catch (e) {
                 document.getElementById('currentModeLabel').textContent = currentMode;
-                showToast('Network error', 'error');
+                showToast('网络错误', 'error');
                 console.log('[selectMode] Network error:', e);
             }
         }
@@ -226,11 +230,11 @@
                         if (result.success) {
                             showToast(`✓ ${label}`, 'success');
                         } else {
-                            showToast(result.error || 'Click failed', 'error');
+                            showToast(result.error || '点击失败', 'error');
                             el.style.opacity = prev;
                         }
                     } catch (err) {
-                        showToast('Network error', 'error');
+                        showToast('网络错误', 'error');
                         el.style.opacity = prev;
                     } finally {
                         setTimeout(() => { el.style.opacity = prev; }, 500);
@@ -364,9 +368,9 @@
                     body: JSON.stringify({ xpath, text: label })
                 });
                 const result = await res.json();
-                showToast(result.success ? `✓ ${label}` : (result.error || 'Click failed'), result.success ? 'success' : 'error');
+                showToast(result.success ? `✓ ${label}` : (result.error || '点击失败'), result.success ? 'success' : 'error');
             } catch (e) {
-                showToast('Network error', 'error');
+                showToast('网络错误', 'error');
             } finally {
                 setTimeout(() => { btn.disabled = false; btn.style.opacity = ''; }, 600);
             }
@@ -376,15 +380,15 @@
         function renderPrompt(p) {
             const el = document.createElement('div');
             el.className = 'sc-prompt';
-            let html = `<div class="sc-prompt-q">❓ ${escapeHtml(p.question || 'The agent is asking a question')}</div>`;
+            let html = `<div class="sc-prompt-q">❓ ${escapeHtml(p.question || '智能体向您提问')}</div>`;
             html += `<div class="sc-prompt-opts"></div>`;
             if (p.otherXpath) {
                 html += `<div class="sc-prompt-other">
-                    <input type="text" class="sc-prompt-input" placeholder="Write your own answer…">
-                    <button class="sc-action sc-action-accept sc-prompt-send">Send</button>
+                    <input type="text" class="sc-prompt-input" placeholder="输入自定义回复…">
+                    <button class="sc-action sc-action-accept sc-prompt-send">发送</button>
                 </div>`;
             }
-            if (p.skipXpath) html += `<button class="sc-prompt-skip">Skip</button>`;
+            if (p.skipXpath) html += `<button class="sc-prompt-skip">跳过</button>`;
             el.innerHTML = html;
 
             const optsBox = el.querySelector('.sc-prompt-opts');
@@ -425,16 +429,16 @@
                 });
                 const result = await res.json();
                 if (result.success) {
-                    showToast('✓ Answer sent', 'success');
+                    showToast('✓ 已发送回复', 'success');
                     lastCascadeHash = null;       // force re-render on next poll
                     setTimeout(fetchLiveChat, 400);
                 } else {
-                    showToast(result.error || 'Failed to send', 'error');
+                    showToast(result.error || '发送失败', 'error');
                     card.querySelectorAll('button, input').forEach(b => b.disabled = false);
                     card.style.opacity = '';
                 }
             } catch (e) {
-                showToast('Network error', 'error');
+                showToast('网络错误', 'error');
                 card.querySelectorAll('button, input').forEach(b => b.disabled = false);
                 card.style.opacity = '';
             }
@@ -446,7 +450,7 @@
         function renderArtifactBanner(art) {
             const el = document.createElement('div');
             el.className = 'sc-artifact-banner';
-            el.innerHTML = `<span class="sc-art-ico">📄</span><span class="sc-art-title">${escapeHtml(art.title)}</span><span class="sc-art-open">View ▸</span>`;
+            el.innerHTML = `<span class="sc-art-ico">📄</span><span class="sc-art-title">${escapeHtml(art.title)}</span><span class="sc-art-open">查看 ▸</span>`;
             el.addEventListener('click', () => openArtifactOverlay(art));
             return el;
         }
@@ -462,11 +466,11 @@
             }
             ov.innerHTML = `
                 <div class="sc-art-head">
-                    <button class="sc-art-close" aria-label="Close">✕</button>
+                    <button class="sc-art-close" aria-label="关闭">✕</button>
                     <div class="sc-art-head-title">${escapeHtml(art.title)}</div>
                     <div class="sc-art-nav">
-                        <button class="sc-art-prev" ${art.prevXpath ? '' : 'disabled'}>‹ Prev</button>
-                        <button class="sc-art-next" ${art.nextXpath ? '' : 'disabled'}>Next ›</button>
+                        <button class="sc-art-prev" ${art.prevXpath ? '' : 'disabled'}>‹ 上一个</button>
+                        <button class="sc-art-next" ${art.nextXpath ? '' : 'disabled'}>下一个 ›</button>
                     </div>
                 </div>
                 <div class="sc-art-body sc-prose">${art.html}</div>`;
@@ -492,7 +496,7 @@
                 });
                 lastCascadeHash = null;            // force re-render to pull the new artifact
                 setTimeout(fetchLiveChat, 400);
-            } catch (e) { showToast('Network error', 'error'); }
+            } catch (e) { showToast('网络错误', 'error'); }
         }
 
         async function fetchLiveChat() {
@@ -533,7 +537,7 @@
                     }
 
                     if (data.messages.length === 0 && !data.artifact) {
-                        container.innerHTML = `<div class="chat-empty"><span>No messages yet</span></div>`;
+                        container.innerHTML = `<div class="chat-empty"><span>暂无消息</span></div>`;
                     } else {
                         const frag = document.createDocumentFragment();
                         data.messages.forEach(m => frag.appendChild(renderMessage(m)));

@@ -58,9 +58,9 @@ object AgentMonitor {
 
     private fun notifyAgentEvent(ctx: Context, kind: String, message: String) {
         val (title, id) = when (kind) {
-            "input_needed" -> "Antigravity needs your input" to ALERT_INPUT_ID
-            "complete" -> "Agent finished" to ALERT_DONE_ID
-            "error" -> "Antigravity hit an error" to ALERT_ERROR_ID
+            "input_needed" -> "Antigravity 需要你的输入" to ALERT_INPUT_ID
+            "complete" -> "智能体已完成任务" to ALERT_DONE_ID
+            "error" -> "Antigravity 遇到错误" to ALERT_ERROR_ID
             else -> return
         }
         val builder = NotificationCompat.Builder(ctx, CHANNEL_ALERTS)
@@ -74,8 +74,8 @@ object AgentMonitor {
             .setContentIntent(openAppIntent(ctx, if (kind == "error") null else "Chat", id))
 
         if (kind == "input_needed") {
-            builder.addAction(0, "Approve", AgentActionReceiver.pendingIntent(ctx, AgentActionReceiver.ACTION_APPROVE))
-            builder.addAction(0, "Reject", AgentActionReceiver.pendingIntent(ctx, AgentActionReceiver.ACTION_REJECT))
+            builder.addAction(0, "同意", AgentActionReceiver.pendingIntent(ctx, AgentActionReceiver.ACTION_APPROVE))
+            builder.addAction(0, "拒绝", AgentActionReceiver.pendingIntent(ctx, AgentActionReceiver.ACTION_REJECT))
         }
         runCatching { NotificationManagerCompat.from(ctx).notify(id, builder.build()) }
     }
@@ -104,10 +104,10 @@ object AgentMonitor {
     }
 
     private fun notifyLowQuota(ctx: Context, modelName: String, remaining: Int) {
-        val text = "$modelName is at $remaining% remaining"
+        val text = "$modelName 仅剩 $remaining% 配额"
         val n = NotificationCompat.Builder(ctx, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_agent)
-            .setContentTitle("Low model quota")
+            .setContentTitle("模型配额不足")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -120,8 +120,8 @@ object AgentMonitor {
     private fun ensureChannel(ctx: Context) {
         NotificationManagerCompat.from(ctx).createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL_ALERTS, NotificationManagerCompat.IMPORTANCE_HIGH)
-                .setName("Agent alerts")
-                .setDescription("Notifies when the agent needs input, finishes, or errors")
+                .setName("智能体提醒")
+                .setDescription("在智能体需要输入、完成任务或发生错误时发送通知")
                 .build()
         )
     }

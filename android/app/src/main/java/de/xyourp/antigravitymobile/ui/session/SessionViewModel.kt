@@ -22,10 +22,10 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 enum class AgentStatus(val label: String) {
-    Running("Running"),
-    Idle("Idle"),
-    Waiting("Waiting for input"),
-    Offline("Offline"),
+    Running("运行中"),
+    Idle("空闲"),
+    Waiting("等待输入"),
+    Offline("离线"),
 }
 
 data class SessionState(
@@ -110,10 +110,10 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
     fun pushClipboard(context: Context) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-        if (text.isNullOrEmpty()) { _messages.tryEmit("Phone clipboard is empty"); return }
+        if (text.isNullOrEmpty()) { _messages.tryEmit("手机剪贴板为空"); return }
         viewModelScope.launch {
             val ok = runCatching { repo.api.setClipboard(text) }.getOrNull()?.success == true
-            _messages.tryEmit(if (ok) "Sent to PC clipboard" else "Couldn't reach the PC")
+            _messages.tryEmit(if (ok) "已发送到电脑剪贴板" else "无法连接到电脑")
         }
     }
 
@@ -121,10 +121,10 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
     fun pullClipboard(context: Context) {
         viewModelScope.launch {
             val text = runCatching { repo.api.getClipboard() }.getOrNull()?.text
-            if (text.isNullOrEmpty()) { _messages.tryEmit("PC clipboard is empty"); return@launch }
+            if (text.isNullOrEmpty()) { _messages.tryEmit("电脑剪贴板为空"); return@launch }
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("Antigravity", text))
-            _messages.tryEmit("Copied PC clipboard to phone")
+            _messages.tryEmit("已将电脑剪贴板复制到手机")
         }
     }
 
@@ -136,7 +136,7 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
                 .onSuccess { _state.value = _state.value.copy(quota = it, quotaLoading = false) }
                 .onFailure {
                     _state.value = _state.value.copy(
-                        quota = QuotaResponse(available = false, error = it.message ?: "Failed to load usage"),
+                        quota = QuotaResponse(available = false, error = it.message ?: "获取用量失败"),
                         quotaLoading = false,
                     )
                 }

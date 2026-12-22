@@ -20,7 +20,7 @@
  */
 
 export const SELECTORS = {
-    version: '2.0',
+    version: '2.42',
 
     // Most durable anchor: the chat panel itself (survives ask-prompts).
     conversationView: '[data-testid="conversation-view"]',
@@ -36,16 +36,16 @@ export const SELECTORS = {
     agentMessage: '[role="article"][aria-label="Agent response"]',
 
     // Inside an agent article.
-    workedToggleText: /^Worked for/i,          // trajectory summary button text
+    workedToggleText: /^(Worked for|Thought for|Working|已运行|思考了)/i,
     changeSummaryClass: 'gap-y-3',             // message-list marker (flex flex-col gap-y-3)
     answerProseClass: 'leading-relaxed',       // markdown answer container marker
 
     // Activity step verbs used to classify the trajectory timeline.
-    stepVerbs: /^(Edited|Ran|Explored|Searched|Read|Viewed|Analyzed|Created|Wrote|Grep|Listed|Thought|Build|Browsed|Proposed|Generated)/i,
+    stepVerbs: /^(Edited|Ran|Explored|Searched|Read|Viewed|Analyzed|Created|Wrote|Grep|Listed|Thought|Build|Browsed|Proposed|Generated|Delegated|Launched|Scheduled|Called|Fetched|Inspected|Checked|Updated|Deleted|Moved|Fixed|Verified|Completed)/i,
 
     // Live action buttons we forward to the IDE (permission / command prompts).
-    acceptLabels: /^(run|accept|allow once|allow this conversation|yes|continue|approve|confirm|ok|proceed|apply|keep)\b/i,
-    rejectLabels: /^(reject|deny|no|cancel|discard|undo)\b/i,
+    acceptLabels: /^(run|accept|allow once|allow this conversation|yes|continue|approve|confirm|ok|proceed|apply|keep|运行|接受|允许一次|本对话允许|是|继续|批准|确认|确定|应用|保留)\b/i,
+    rejectLabels: /^(reject|deny|no|cancel|discard|undo|拒绝|禁止|否|取消|放弃|撤销)\b/i,
 
     // Model selector aria-label prefix ("Select model, current: <name>").
     modelLabelPrefix: 'Select model, current:',
@@ -205,8 +205,8 @@ function buildExtractionScript(sel) {
             else if (rejectRe.test(label)) out.actions.push({ label, xpath: xpath(b), kind: 'reject' });
         });
 
-        // working = a trajectory is shown but no answer text yet
-        out.working = !!out.worked && !out.text && out.actions.length === 0;
+        // working = trajectory is shown without answer text yet, or explicitly says Working
+        out.working = (!!out.worked && !out.text && out.actions.length === 0) || /^Working/i.test(out.worked);
         return out;
     }
 
@@ -214,8 +214,8 @@ function buildExtractionScript(sel) {
     const messages = [];
     const arts = [...scroll.querySelectorAll(SEL.userMessage + ',' + SEL.agentMessage)];
     arts.forEach(a => {
-        const label = a.getAttribute('aria-label');
-        if (label === 'User message') {
+        const label = a.getAttribute('aria-label') || '';
+        if (label === 'User message' || /user/i.test(label) || /用户/.test(label)) {
             let ut = (a.innerText || '').replace(/\\u00a0/g, ' ').trim();
             // strip a trailing hover timestamp the IDE appends, e.g.
             //   "6:21 PM" | "msg 6:21 PM" | "11:50 PM, 6/15/2026"
@@ -225,6 +225,13 @@ function buildExtractionScript(sel) {
             messages.push(extractAgent(a));
         }
     });
+    // Also detect active run state from composer Stop/Cancel button (v2.30+ App)
+    if (messages.length > 0 && messages[messages.length - 1].role === 'agent') {
+        const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Cancel generation" i], [data-testid*="stop-button"]');
+        if (stopBtn && !stopBtn.disabled && messages[messages.length - 1].actions.length === 0) {
+            messages[messages.length - 1].working = true;
+        }
+    }
 
     // ---- pending multiple-choice prompt (radiogroup ask-card) -------------
     // Antigravity asks the user a question with radio options + an optional
@@ -261,8 +268,8 @@ function buildExtractionScript(sel) {
         let submitXpath = null, skipXpath = null;
         card.querySelectorAll('button').forEach(b => {
             const t = (b.innerText || '').trim();
-            if (/^Submit/i.test(t)) submitXpath = xpath(b);
-            else if (/^Skip/i.test(t)) skipXpath = xpath(b);
+            if (/^(Submit|提交)/i.test(t)) submitXpath = xpath(b);
+            else if (/^(Skip|跳过)/i.test(t)) skipXpath = xpath(b);
         });
 
         if (options.length || otherXpath) {
@@ -275,7 +282,8 @@ function buildExtractionScript(sel) {
     // scroller carries the class "jetski-scrollable-element". We simplify its
     // markdown to whitelisted tags and surface a title + Prev/Next navigation.
     let artifact = null;
-    const artScroll = document.querySelector('.jetski-scrollable-element');
+    const artScroll = document.querySelector('.jetski-scrollable-element')
+        || document.querySelector('[data-testid*="artifact-content"], [data-testid*="artifact-viewer"]');
     if (artScroll && (artScroll.innerText || '').trim().length > 20) {
         // pane = a few levels up (holds Prev/Next + Copy buttons)
         let pane = artScroll;
@@ -336,6 +344,24 @@ const CONVERSATIONS_SCRIPT = `(() => {
         return { found: conversations.length > 0, activeId, conversations };
     }
 
+    // Fallback for redesigned sidebar links (Antigravity 2.39+)
+    const navLinks = [...document.querySelectorAll('a[href*="/c/"]')];
+    if (navLinks.length > 0) {
+        const seen = new Set();
+        const conversations = [];
+        for (const link of navLinks) {
+            const href = link.getAttribute('href') || '';
+            const idMatch = href.match(/\\/c\\/([0-9a-f-]+)/i);
+            const id = idMatch ? idMatch[1] : '';
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            let title = link.getAttribute('aria-label') || (link.innerText || '').replace(/\\s+/g, ' ').trim();
+            title = title.replace(/\\s+\\d+[hdwm]$/i, '').trim().slice(0, 80);
+            if (title) conversations.push({ id, title, active: id === activeId });
+        }
+        if (conversations.length > 0) return { found: true, activeId, conversations };
+    }
+
     // Fallback for 1.x pills
     const pills = [...document.querySelectorAll('[data-testid^="convo-pill-"]')];
     const conversations = pills.map(p => {
@@ -378,6 +404,10 @@ export function buildSwitchConversationScript(id) {
             }
         }
 
+        // Fallback for redesigned sidebar links (Antigravity 2.39+)
+        const directLink = document.querySelector('a[href*="/c/' + ${JSON.stringify(id)} + '"]');
+        if (directLink) { directLink.click(); return { found: true }; }
+
         // Fallback for 1.x pills
         const pill = document.querySelector('[data-testid="convo-pill-' + ${JSON.stringify(id)} + '"]');
         if (!pill) return { found: false };
@@ -413,7 +443,8 @@ const NEW_CONVERSATION_SCRIPT = `(() => {
     if (btn2) { btn2.click(); return { found: true }; }
 
     const btn = document.querySelector('[aria-label="New Conversation"]')
-        || [...document.querySelectorAll('button')].find(b => /new conversation/i.test((b.innerText || '').trim()));
+        || document.querySelector('[aria-label="新建对话"], [aria-label="新对话"]')
+        || [...document.querySelectorAll('button, a')].find(b => /^(new conversation|新建对话|新对话)$/i.test((b.innerText || '').trim()));
     if (!btn) return { found: false };
     btn.click();
     return { found: true };
