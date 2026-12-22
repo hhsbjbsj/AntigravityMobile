@@ -74,9 +74,17 @@ pub fn ensure_running() {
             }
 
             if antigravity_running() {
-                log::warn!("Antigravity is running without CDP — relaunching it with remote debugging");
-                let _ = Command::new("taskkill").args(["/IM", "Antigravity.exe", "/F"]).output();
-                std::thread::sleep(Duration::from_millis(1500));
+                if std::env::var("ANTIGRAVITY_FORCE_RELAUNCH").ok().as_deref() == Some("1") {
+                    log::warn!("Antigravity is running without CDP — ANTIGRAVITY_FORCE_RELAUNCH=1 set, relaunching");
+                    let _ = Command::new("taskkill").args(["/IM", "Antigravity.exe", "/F"]).output();
+                    std::thread::sleep(Duration::from_millis(1500));
+                } else {
+                    log::warn!(
+                        "Antigravity is already running without CDP on {DEBUG_PORT} — skipping auto-kill to avoid interrupting your active session. \
+                         (To enable CDP, close Antigravity manually and relaunch via start.bat, or set ANTIGRAVITY_FORCE_RELAUNCH=1)"
+                    );
+                    return;
+                }
             }
 
             log::info!(
