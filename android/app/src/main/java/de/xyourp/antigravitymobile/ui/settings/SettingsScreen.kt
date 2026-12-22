@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.QrCodeScanner
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import de.xyourp.antigravitymobile.PortraitCaptureActivity
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,10 +78,11 @@ fun SettingsScreen(
             Button(
                 onClick = {
                     val opts = ScanOptions().apply {
+                        setCaptureActivity(PortraitCaptureActivity::class.java)
                         setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        setPrompt("对准电脑终端或网页上的连接二维码")
+                        setPrompt("请将竖屏扫码框对准电脑终端或网页上的连接二维码")
                         setBeepEnabled(false)
-                        setOrientationLocked(false)
+                        setOrientationLocked(true)
                     }
                     qrLauncher.launch(opts)
                 },

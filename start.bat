@@ -22,7 +22,7 @@ if errorlevel 1 (
 
 :: 首次运行自动安装 Node 依赖
 if not exist "%~dp0node_modules\" (
-    echo [首次运行] 正在自动安装运行依赖 (npm install)...
+    echo [首次运行] 正在自动安装运行依赖 npm install ...
     call npm install --omit=dev
     if errorlevel 1 (
         echo [错误] 依赖安装失败，请检查网络后重试。

@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import de.xyourp.antigravitymobile.PortraitCaptureActivity
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
 import de.xyourp.antigravitymobile.ui.components.FullLoading
@@ -41,10 +42,11 @@ fun AppRoot(repo: AppRepository) {
     }
     val launchQrScan: () -> Unit = {
         val opts = ScanOptions().apply {
+            setCaptureActivity(PortraitCaptureActivity::class.java)
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("对准电脑终端或网页上的连接二维码")
+            setPrompt("请将竖屏扫码框对准电脑终端或网页上的连接二维码")
             setBeepEnabled(false)
-            setOrientationLocked(false)
+            setOrientationLocked(true)
         }
         qrLauncher.launch(opts)
     }
