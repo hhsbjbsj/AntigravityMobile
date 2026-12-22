@@ -16,8 +16,8 @@ android {
         applicationId = "de.xyourp.antigravitymobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.4.0"
+        versionCode = 15
+        versionName = "1.5.0"
     }
 
     signingConfigs {
@@ -96,4 +96,5 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
+    implementation(libs.zxing.android.embedded)
 }

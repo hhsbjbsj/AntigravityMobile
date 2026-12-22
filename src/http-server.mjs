@@ -22,6 +22,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { createInterface } from 'readline';
 import { createHash, randomBytes } from 'crypto';
 import multer from 'multer';
+import QRCode from 'qrcode';
 import * as CDP from './cdp-client.mjs';
 import * as ChatStream from './chat-stream.mjs';
 import * as QuotaService from './quota-service.mjs';
@@ -253,8 +254,6 @@ async function startWorkspacePolling() {
             // Normalize path: replace double backslashes with single
             detectedPath = detectedPath.replace(/\\\\/g, '\\');
 
-            console.log(`[Workspace Poll] Detected: "${detectedPath}" | Current: "${workspacePath}" | Equal: ${pathEquals(detectedPath, workspacePath)}`);
-
             // Update last valid path
             lastValidWorkspacePath = detectedPath;
 
@@ -262,7 +261,7 @@ async function startWorkspacePolling() {
                 const oldPath = workspacePath;
                 workspacePath = detectedPath;
                 Supervisor.setProjectRoot(workspacePath);
-                console.log(`📂 Workspace changed: ${oldPath} → ${workspacePath}`);
+                console.log(`📂 工作区已切换: ${oldPath} → ${workspacePath}`);
 
                 // Broadcast to all connected clients
                 broadcast('workspace_changed', {
@@ -375,8 +374,6 @@ function startWatching(folderPath) {
                 });
             }, 300);
         });
-
-        console.log(`📁 Watching: ${folderPath}`);
     } catch (e) {
         console.log(`⚠️ Watch error: ${e.message}`);
     }
@@ -387,7 +384,6 @@ function stopWatching() {
         activeWatcher.close();
         activeWatcher = null;
         watchedPath = null;
-        console.log('📁 Stopped watching');
     }
     if (watchDebounceTimer) {
         clearTimeout(watchDebounceTimer);
@@ -658,8 +654,151 @@ app.get('/admin', localhostOnly, (req, res) => {
 });
 
 // ============================================================================
-// Setup wizard — first-run guide (localhost only, like the admin panel)
+// Setup wizard & Quick QR Connect page (localhost only)
 // ============================================================================
+function detectNetworkAddresses() {
+    const nets = networkInterfaces();
+    let tailscaleIP = null;
+    const lanCandidates = [];
+    const skipAdapterRe = /(vethernet|wsl|docker|hyper-v|vmware|virtualbox|loopback|tailscale|clash|mihomo|sing-box|ziyoumao|tun|tap|utun|wg)/i;
+    const preferAdapterRe = /(wi-fi|wifi|wlan|以太网|ethernet|eth\d|en\d)/i;
+
+    for (const [name, entries] of Object.entries(nets)) {
+        for (const net of entries || []) {
+            if (net.family !== 'IPv4' || net.internal) continue;
+            const ip = net.address;
+            const isTs = name.toLowerCase().includes('tailscale') || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
+            if (isTs) {
+                if (!tailscaleIP) tailscaleIP = ip;
+                continue;
+            }
+            // Skip fake-ip / benchmark / link-local ranges (e.g. 198.18.x.x proxy TUN)
+            if (ip.startsWith('198.18.') || ip.startsWith('169.254.')) continue;
+            const isPrivate = ip.startsWith('192.168.') || ip.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+            if (!isPrivate) continue;
+            if (skipAdapterRe.test(name)) continue;
+
+            let score = 0;
+            if (preferAdapterRe.test(name)) score += 100;
+            if (ip.startsWith('192.168.')) score += 40;
+            else if (ip.startsWith('10.')) score += 20;
+            else score += 10;
+            if (!ip.endsWith('.1')) score += 15;
+            lanCandidates.push({ ip, name, score });
+        }
+    }
+    lanCandidates.sort((a, b) => b.score - a.score);
+    const lanIP = lanCandidates[0]?.ip || null;
+    const allLanIPs = [...new Set(lanCandidates.map(c => c.ip))];
+    return { lanIP, tailscaleIP, allLanIPs };
+}
+
+function buildConnectPayload(mode = 'auto') {
+    const { lanIP, tailscaleIP, allLanIPs } = detectNetworkAddresses();
+    const code = Pairing.getCode() || '';
+    const primaryHost = mode === 'lan'
+        ? (lanIP || tailscaleIP || '')
+        : mode === 'tailscale'
+            ? (tailscaleIP || lanIP || '')
+            : (tailscaleIP || lanIP || '');
+    const params = new URLSearchParams();
+    if (primaryHost) params.set('host', primaryHost);
+    if (mode !== 'lan' && tailscaleIP) params.set('ts', tailscaleIP);
+    if (mode !== 'tailscale' && lanIP) params.set('lan', lanIP);
+    params.set('port', String(HTTP_PORT));
+    if (code) params.set('code', code);
+    return {
+        uri: `antigravity://connect?${params.toString()}`,
+        host: primaryHost,
+        lanIP,
+        tailscaleIP,
+        allLanIPs,
+        port: HTTP_PORT,
+        code,
+    };
+}
+
+app.get('/api/connect-info', localhostOnly, async (req, res) => {
+    try {
+        const mode = ['auto', 'tailscale', 'lan'].includes(req.query.mode) ? req.query.mode : 'auto';
+        const info = buildConnectPayload(mode);
+        const qrDataUrl = await QRCode.toDataURL(info.uri, {
+            width: 320,
+            margin: 2,
+            color: { dark: '#111827', light: '#ffffff' }
+        });
+        res.json({ ...info, mode, qrDataUrl });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.get('/connect', localhostOnly, async (req, res) => {
+    try {
+        const info = buildConnectPayload('auto');
+        const qrDataUrl = await QRCode.toDataURL(info.uri, {
+            width: 320,
+            margin: 2,
+            color: { dark: '#111827', light: '#ffffff' }
+        });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Antigravity Mobile 扫码连接</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0f172a; color: #f8fafc; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 20px; padding: 28px 32px; max-width: 440px; width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,.45); text-align: center; }
+  h1 { margin: 0 0 8px; font-size: 22px; }
+  .sub { color: #94a3b8; font-size: 14px; margin: 0 0 18px; }
+  .tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 16px; }
+  .tab { border: 1px solid #475569; background: #0f172a; color: #cbd5e1; border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  .tab.active { background: #3b82f6; border-color: #3b82f6; color: #fff; font-weight: 600; }
+  .qr-box { background: #fff; border-radius: 16px; padding: 14px; display: inline-block; margin-bottom: 18px; }
+  .qr-box img { display: block; width: 260px; height: 260px; }
+  .rows { text-align: left; background: #0f172a; border-radius: 12px; padding: 12px 16px; font-size: 14px; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #1e293b; }
+  .row:last-child { border-bottom: none; }
+  .k { color: #94a3b8; }
+  .v { font-family: ui-monospace, Consolas, monospace; font-weight: 600; color: #38bdf8; }
+  .code { color: #4ade80; font-size: 16px; letter-spacing: 2px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>📱 扫码一键连接手机端</h1>
+    <p class="sub">打开手机端「Antigravity Mobile」→ 点击「扫码连接」直接扫描</p>
+    <div class="tabs">
+      <button class="tab active" onclick="setMode('auto', this)">双通道自动（推荐）</button>
+      <button class="tab" onclick="setMode('tailscale', this)">仅 Tailscale</button>
+      <button class="tab" onclick="setMode('lan', this)">仅局域网</button>
+    </div>
+    <div class="qr-box"><img id="qr" src="${qrDataUrl}" alt="连接二维码" /></div>
+    <div class="rows">
+      <div class="row"><span class="k">🌐 Tailscale IP</span><span class="v" id="ts">${info.tailscaleIP || '未检测到'}</span></div>
+      <div class="row"><span class="k">🏠 本地局域网 IP</span><span class="v" id="lan">${info.lanIP || '未检测到'}</span></div>
+      <div class="row"><span class="k">🔌 端口</span><span class="v">${info.port}</span></div>
+      <div class="row"><span class="k">🔑 6 位配对码</span><span class="v code">${info.code || '免配对'}</span></div>
+    </div>
+  </div>
+  <script>
+    async function setMode(mode, btn) {
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const r = await fetch('/api/connect-info?mode=' + mode);
+      const d = await r.json();
+      if (d.qrDataUrl) document.getElementById('qr').src = d.qrDataUrl;
+    }
+  </script>
+</body>
+</html>`);
+    } catch (e) {
+        res.status(500).send(e.message);
+    }
+});
+
 app.get('/setup', localhostOnly, (req, res) => {
     res.sendFile(join(PROJECT_ROOT, 'public', 'setup.html'));
 });
@@ -3020,31 +3159,35 @@ async function startServer() {
         }
     }
 
-    httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
-        let lanIP = null, tailscaleIP = null;
-        const nets = networkInterfaces();
-        for (const [name, entries] of Object.entries(nets)) {
-            for (const net of entries || []) {
-                if (net.family !== 'IPv4' || net.internal) continue;
-                const isTs = name.toLowerCase().includes('tailscale') || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(net.address);
-                if (isTs && !tailscaleIP) tailscaleIP = net.address;
-                else if (net.address.startsWith('192.168.') && !net.address.endsWith('.1') && !lanIP) lanIP = net.address;
-            }
-        }
+    httpServer.listen(HTTP_PORT, '0.0.0.0', async () => {
+        const conn = buildConnectPayload('auto');
+        const lanText = conn.lanIP || '未检测到（请检查 Wi-Fi/网线）';
+        const tsText = conn.tailscaleIP || '未检测到（如需外网连接请启动 Tailscale）';
 
         console.log(`
-╔════════════════════════════════════════════════════════╗
-║       📱 Antigravity Mobile 桥接服务 (中文版)           ║
-╠════════════════════════════════════════════════════════╣
-║  🏠 局域网访问:      http://${(lanIP || '127.0.0.1')}:${HTTP_PORT}
-║  🌐 Tailscale 访问:  http://${(tailscaleIP || '未检测到')}:${HTTP_PORT}
-║  💻 本机访问:        http://localhost:${HTTP_PORT}
-║  ⚙️  管理后台:        http://localhost:${HTTP_PORT}/admin
-║  🧙 配置向导:        http://localhost:${HTTP_PORT}/setup
-║  👤 切换账号:        http://${(tailscaleIP || lanIP || 'localhost')}:${HTTP_PORT}/switch
-║  🔐 安全认证:        ${authEnabled ? '已启用 PIN 码' : '已关闭（局域网/Tailscale 直连）'}
-╚════════════════════════════════════════════════════════╝
+╔══════════════════════════════════════════════════════════════╗
+║         📱 Antigravity Mobile 手机端连接信息 (中文版)         ║
+╠══════════════════════════════════════════════════════════════╣
+║  👉 手机端「连接设置」填入以下任意一个 IP（端口均为 ${HTTP_PORT}）：
+║     🌐 Tailscale 远程 IP :  ${tsText}
+║     🏠 本地局域网 IP     :  ${lanText}
+║     🔌 端口 (REST & WS)  :  ${HTTP_PORT}
+║     🔑 6 位配对码        :  ${conn.code || '免配对'}
+╠══════════════════════════════════════════════════════════════╣
+║  📷 推荐：手机端点击「扫码一键连接」直接扫描下方二维码       ║
+║     （自动包含 Tailscale + 局域网双 IP 与配对码，免手输！）  ║
+║  🖥️ 高清网页扫码页:  http://localhost:${HTTP_PORT}/connect
+║  ⚙️ 本机管理后台  :  http://localhost:${HTTP_PORT}/admin
+╚══════════════════════════════════════════════════════════════╝
 `);
+        try {
+            const asciiQr = await QRCode.toString(conn.uri, { type: 'terminal', small: true });
+            console.log(asciiQr);
+            console.log(`📌 扫码内容: ${conn.uri}`);
+            console.log(`💡 提示：如终端字体导致二维码变形，直接在电脑浏览器打开 http://localhost:${HTTP_PORT}/connect 扫码。\n`);
+        } catch (e) {
+            console.log(`💡 请在电脑浏览器打开 http://localhost:${HTTP_PORT}/connect 查看高清二维码。\n`);
+        }
 
         // Start workspace auto-detection
         startWorkspacePolling();

@@ -96,6 +96,19 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
         }
     }
 
+    /** Fast 4-second reachability check used when probing Tailscale + LAN candidates from a QR code. */
+    suspend fun pingFast(target: ConnectionSettings): StatusResponse = withContext(Dispatchers.IO) {
+        val fast = client.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(4, TimeUnit.SECONDS)
+            .build()
+        val req = Request.Builder().url(target.restUrl("/api/status")).get().build()
+        fast.newCall(req).execute().use { resp ->
+            json.decodeFromString(resp.body?.string().orEmpty())
+        }
+    }
+
     suspend fun cdpStatus(): CdpStatusResponse =
         json.decodeFromString(getRaw("/api/cdp/status"))
 

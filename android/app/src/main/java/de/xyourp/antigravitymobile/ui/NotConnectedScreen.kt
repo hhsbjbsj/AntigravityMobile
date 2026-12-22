@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +32,7 @@ fun NotConnectedScreen(
     address: String?,
     connecting: Boolean,
     onRetry: () -> Unit,
+    onScanQr: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -56,18 +59,26 @@ fun NotConnectedScreen(
                 if (configured)
                     "无法连接到 Antigravity 桥接服务：\n${address}\n\n请确认电脑上的 Antigravity 与桥接服务正在运行，且网络（局域网或 Tailscale）已连接。"
                 else
-                    "请输入电脑的局域网或 Tailscale IP 及桥接端口以开始使用。",
+                    "直接扫描电脑终端上的二维码即可一键连接，也可手动输入局域网或 Tailscale IP。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(28.dp))
 
+            Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("扫码一键连接")
+            }
+            Spacer(Modifier.height(12.dp))
+
             if (configured) {
-                Button(onClick = onRetry, enabled = !connecting, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onRetry, enabled = !connecting, modifier = Modifier.fillMaxWidth()) {
                     if (connecting) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(Modifier.height(0.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在重连…")
                     } else {
                         Text("重试")
                     }
@@ -77,8 +88,8 @@ fun NotConnectedScreen(
 
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Settings, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.height(0.dp))
-                Text("  ${if (configured) "设置" else "打开设置"}")
+                Spacer(Modifier.width(8.dp))
+                Text(if (configured) "手动连接设置" else "手动输入 IP")
             }
         }
     }

@@ -3,15 +3,22 @@ package de.xyourp.antigravitymobile.ui.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
+import de.xyourp.antigravitymobile.net.ApiClient
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 sealed interface TestResult {
     data object Idle : TestResult
@@ -155,6 +162,145 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
             repo.saveCursorOffsetY(_state.value.cursorOffsetY)
             _state.value = _state.value.copy(saved = true)
             onSaved()
+        }
+    }
+
+    private data class ParsedQr(
+        val tailscaleHost: String?,
+        val lanHost: String?,
+        val primaryHost: String?,
+        val port: Int,
+        val code: String?,
+    ) {
+        fun candidates(): List<String> = listOfNotNull(tailscaleHost, primaryHost, lanHost)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun parseQrPayload(raw: String): ParsedQr? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+
+        // Format 1: antigravity://connect?host=...&ts=...&lan=...&port=5000&code=123456
+        if (text.startsWith("antigravity://", ignoreCase = true)) {
+            val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return null
+            val ts = uri.getQueryParameter("ts")?.trim()?.takeIf { it.isNotBlank() }
+            val lan = uri.getQueryParameter("lan")?.trim()?.takeIf { it.isNotBlank() }
+            val host = uri.getQueryParameter("host")?.trim()?.takeIf { it.isNotBlank() }
+            val port = uri.getQueryParameter("port")?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
+            val code = uri.getQueryParameter("code")?.filter { it.isDigit() }?.take(6)?.takeIf { it.isNotBlank() }
+            val parsed = ParsedQr(ts, lan, host, port, code)
+            return if (parsed.candidates().isNotEmpty()) parsed else null
+        }
+
+        // Format 2: JSON {"host":...,"ts":...,"lan":...,"port":5000,"code":...}
+        if (text.startsWith("{")) {
+            val obj = runCatching { ApiClient.json.parseToJsonElement(text).jsonObject }.getOrNull()
+            if (obj != null) {
+                val ts = obj["ts"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+                val lan = obj["lan"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+                val host = obj["host"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+                val port = obj["port"]?.jsonPrimitive?.content?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
+                val code = obj["code"]?.jsonPrimitive?.content?.filter { it.isDigit() }?.take(6)?.takeIf { it.isNotBlank() }
+                val parsed = ParsedQr(ts, lan, host, port, code)
+                if (parsed.candidates().isNotEmpty()) return parsed
+            }
+        }
+
+        // Format 3: http(s)://IP:PORT/...
+        if (text.startsWith("http://", ignoreCase = true) || text.startsWith("https://", ignoreCase = true)) {
+            val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return null
+            val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val port = uri.port.takeIf { it in 1..65535 } ?: 5000
+            return ParsedQr(null, null, host, port, null)
+        }
+
+        // Format 4: bare IP or IP:PORT
+        val parts = text.split(":")
+        val bareHost = parts.firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !it.contains(" ") } ?: return null
+        val barePort = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5000
+        return ParsedQr(null, null, bareHost, barePort, null)
+    }
+
+    /**
+     * Parse a scanned QR code, probe Tailscale & LAN candidates in parallel,
+     * auto-pair if a 6-digit code is present, save connection, and jump straight into the app.
+     */
+    fun connectFromQr(raw: String, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
+        val parsed = parseQrPayload(raw)
+        if (parsed == null) {
+            _state.value = _state.value.copy(
+                test = TestResult.Failure("无法识别该二维码内容，请扫描电脑终端或 http://localhost:5000/connect 页面上的二维码。")
+            )
+            onNeedsSettings()
+            return
+        }
+
+        val candidates = parsed.candidates()
+        val fallbackHost = candidates.first()
+        _state.value = _state.value.copy(
+            host = fallbackHost,
+            restPort = parsed.port.toString(),
+            wsPort = parsed.port.toString(),
+            pairCode = parsed.code ?: _state.value.pairCode,
+            test = TestResult.Testing,
+            pairError = null,
+        )
+
+        viewModelScope.launch {
+            // Probe all candidate IPs in parallel (4s timeout each).
+            val reachable = coroutineScope {
+                candidates.map { ip ->
+                    async {
+                        val target = ConnectionSettings(host = ip, restPort = parsed.port, wsPort = parsed.port)
+                        val ok = runCatching { repo.api.pingFast(target).status == "ok" }.getOrDefault(false)
+                        if (ok) target else null
+                    }
+                }.awaitAll().filterNotNull()
+            }
+
+            // Prefer Tailscale when both Tailscale & LAN are reachable so roaming off Wi-Fi keeps working.
+            val chosen = reachable.firstOrNull { it.host == parsed.tailscaleHost }
+                ?: reachable.firstOrNull()
+
+            if (chosen == null) {
+                _state.value = _state.value.copy(
+                    test = TestResult.Failure(
+                        "已识别地址（${candidates.joinToString(" / ")}:${parsed.port}），但暂时无法连通。请确认手机与电脑在同一 Wi-Fi 或已开启 Tailscale。"
+                    )
+                )
+                onNeedsSettings()
+                return@launch
+            }
+
+            // Update fields to the winning IP & save immediately.
+            _state.value = _state.value.copy(
+                host = chosen.host,
+                restPort = chosen.restPort.toString(),
+                wsPort = chosen.wsPort.toString(),
+            )
+
+            // Auto-pair with the 6-digit code embedded in the QR if available.
+            var pairedNow = _state.value.paired
+            if (!parsed.code.isNullOrBlank() && parsed.code.length == 6) {
+                val err = runCatching {
+                    repo.pair(chosen, parsed.code, android.os.Build.MODEL ?: "phone")
+                }.getOrNull()
+                if (err == null) pairedNow = true
+            }
+
+            repo.saveConnection(chosen)
+            repo.socket.reconnectNow()
+
+            val viaLabel = if (chosen.host == parsed.tailscaleHost) "Tailscale" else "局域网"
+            _state.value = _state.value.copy(
+                paired = pairedNow,
+                pairCode = if (pairedNow) "" else _state.value.pairCode,
+                test = TestResult.Success("扫码连接成功（$viaLabel ${chosen.host}:${chosen.restPort}）"),
+                saved = true,
+            )
+            onConnected()
         }
     }
 }

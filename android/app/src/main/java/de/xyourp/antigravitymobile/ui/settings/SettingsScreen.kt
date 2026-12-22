@@ -1,5 +1,6 @@
 package de.xyourp.antigravitymobile.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +18,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.QrCodeScanner
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +53,10 @@ fun SettingsScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        vm.connectFromQr(raw, onConnected = onClose)
+    }
 
     Scaffold(
         topBar = {
@@ -65,8 +74,27 @@ fun SettingsScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
                 .imePadding().padding(20.dp),
         ) {
+            Button(
+                onClick = {
+                    val opts = ScanOptions().apply {
+                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        setPrompt("对准电脑终端或网页上的连接二维码")
+                        setBeepEnabled(false)
+                        setOrientationLocked(false)
+                    }
+                    qrLauncher.launch(opts)
+                },
+                enabled = state.test != TestResult.Testing,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("扫码一键连接（自动填 IP + 端口 + 配对）")
+            }
+            Spacer(Modifier.height(16.dp))
+
             Text(
-                "填写电脑的局域网或 Tailscale IP。Antigravity 移动版桥接服务使用同一端口（默认 5000）同时提供 HTTP 与 WebSocket 服务。",
+                "也可手动填写电脑的局域网或 Tailscale IP。Antigravity 移动版桥接服务使用同一端口（默认 5000）同时提供 HTTP 与 WebSocket 服务。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -1,5 +1,6 @@
 package de.xyourp.antigravitymobile.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -11,6 +12,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
 import de.xyourp.antigravitymobile.ui.components.FullLoading
@@ -28,6 +31,23 @@ fun AppRoot(repo: AppRepository) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
     val settingsVm: SettingsViewModel = viewModel(factory = appViewModelFactory { SettingsViewModel(repo) })
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        settingsVm.connectFromQr(
+            raw = raw,
+            onConnected = { showSettings = false },
+            onNeedsSettings = { showSettings = true },
+        )
+    }
+    val launchQrScan: () -> Unit = {
+        val opts = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("对准电脑终端或网页上的连接二维码")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+        qrLauncher.launch(opts)
+    }
 
     // Self-healing connection: when the app returns to the foreground after being
     // backgrounded, the socket may be dead or stuck in a long reconnect backoff.
@@ -70,6 +90,7 @@ fun AppRoot(repo: AppRepository) {
             address = null,
             connecting = false,
             onRetry = {},
+            onScanQr = launchQrScan,
             onOpenSettings = { showSettings = true },
         )
 
@@ -78,6 +99,7 @@ fun AppRoot(repo: AppRepository) {
             address = "${current.host}:${current.wsPort}",
             connecting = true,
             onRetry = { repo.socket.reconnectNow() },
+            onScanQr = launchQrScan,
             onOpenSettings = { showSettings = true },
         )
 

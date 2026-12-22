@@ -8,8 +8,8 @@
 
 前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载两个文件即可使用（无需安装 Rust 或 Android Studio）：
 
-1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（已内置预编译 `desktop-helper.exe` 双屏桌面助手）→ 解压后双击 **`start.bat`**（需提前安装 [Node.js 18+](https://nodejs.org/)，首次运行会自动执行 `npm install`）。
-2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 打开右上角「设置」填入电脑控制台显示的 **局域网 IP** 或 **Tailscale IP**（端口 `5000`）→ 点击测试连接并保存。
+1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（已内置预编译 `desktop-helper.exe` 双屏桌面助手）→ 解压后双击 **`start.bat`**（需提前安装 [Node.js 18+](https://nodejs.org/)，首次运行会自动执行 `npm install`），终端将直接显示 **Tailscale IP / 本地局域网 IP** 与 **扫码连接二维码**（也可在电脑浏览器打开 `http://localhost:5000/connect` 查看高清二维码）。
+2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 点击 **「扫码一键连接」** 扫描电脑二维码（自动识别 Tailscale + 局域网双通道并自动配对），也可手动填入电脑 IP 与端口 `5000`。
 
 <p align="center">
   <img src="screenshots/screenshot.png" width="620" alt="管理后台界面" style="border:1px solid #30363d;border-radius:8px;" />
