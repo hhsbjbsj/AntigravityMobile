@@ -722,8 +722,14 @@ function buildConnectPayload(mode = 'auto') {
 }
 
 /**
- * Render a true high-contrast BLACK-ON-BRIGHT-WHITE QR code for dark/light terminals
- * using ANSI 107 (bright white bg) + 30 (black fg) with a solid 2-module white quiet zone.
+ * Render a 100% geometrically square BLACK-ON-BRIGHT-WHITE QR code for terminals.
+ *
+ * Why pure ASCII double-spaces ("  ") instead of Unicode half-blocks (`█▀▄`)?
+ * On Chinese Windows CMD (zh-CN / NSimSun), `█`/`▀`/`▄` have Ambiguous East Asian
+ * Width = 2 columns while ASCII space `' '` = 1 column, completely scrambling every
+ * row of a half-block QR so no camera can scan it. Using ONLY `"  "` with ANSI
+ * background colors (\x1b[40m black / \x1b[107m bright white) guarantees exact
+ * square modules on every terminal and font.
  */
 function renderTerminalQr(text) {
     const qr = QRCode.create(text, { errorCorrectionLevel: 'L' });
@@ -738,18 +744,14 @@ function renderTerminalQr(text) {
         return Boolean(data[my * size + mx]);
     };
 
-    const WHITE_BG_BLACK_FG = '\x1b[30;107m';
+    const BLACK = '\x1b[40m  ';
+    const WHITE = '\x1b[107m  ';
     const RESET = '\x1b[0m';
     const lines = [];
-    for (let y = 0; y < total; y += 2) {
-        let row = '  ' + WHITE_BG_BLACK_FG;
+    for (let y = 0; y < total; y++) {
+        let row = '  ';
         for (let x = 0; x < total; x++) {
-            const top = isDark(x, y);
-            const bot = (y + 1 < total) ? isDark(x, y + 1) : false;
-            if (top && bot) row += '█';
-            else if (top && !bot) row += '▀';
-            else if (!top && bot) row += '▄';
-            else row += ' ';
+            row += isDark(x, y) ? BLACK : WHITE;
         }
         row += RESET;
         lines.push(row);
