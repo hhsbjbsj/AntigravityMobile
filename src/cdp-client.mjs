@@ -75,6 +75,11 @@ const APP_DIRS = [
 function devToolsSources() {
     const out = [];
     const roots = [process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean);
+    if (process.platform === 'darwin') {
+        roots.push(join(homedir(), 'Library', 'Application Support'));
+    } else if (process.platform === 'linux') {
+        roots.push(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'));
+    }
     for (const root of roots) {
         for (const app of APP_DIRS) {
             try {

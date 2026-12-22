@@ -119,9 +119,89 @@ mod win_monitors {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod mac_monitors {
+    type CGDirectDisplayID = u32;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct CGPoint {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct CGSize {
+        pub width: f64,
+        pub height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct CGRect {
+        pub origin: CGPoint,
+        pub size: CGSize,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGGetActiveDisplayList(
+            max_displays: u32,
+            active_displays: *mut CGDirectDisplayID,
+            display_count: *mut u32,
+        ) -> i32;
+        fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
+        fn CGDisplayIsMain(display: CGDirectDisplayID) -> u32;
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+
+    pub struct MacMonitorRect {
+        pub x: i32,
+        pub y: i32,
+        pub width: u32,
+        pub height: u32,
+        pub primary: bool,
+    }
+
+    pub fn has_screen_capture_access() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    pub fn list_mac_monitors() -> Vec<MacMonitorRect> {
+        let mut ids = [0u32; 16];
+        let mut count: u32 = 0;
+        let err = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+        if err != 0 || count == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for &id in &ids[..(count as usize).min(ids.len())] {
+            let b = unsafe { CGDisplayBounds(id) };
+            let primary = unsafe { CGDisplayIsMain(id) != 0 };
+            out.push(MacMonitorRect {
+                x: b.origin.x.round() as i32,
+                y: b.origin.y.round() as i32,
+                width: b.size.width.round().max(1.0) as u32,
+                height: b.size.height.round().max(1.0) as u32,
+                primary,
+            });
+        }
+        out
+    }
+}
+
 pub fn enable_dpi_awareness() {
     #[cfg(windows)]
     win_monitors::enable_dpi_awareness();
+    #[cfg(target_os = "macos")]
+    {
+        if !mac_monitors::has_screen_capture_access() {
+            log::warn!(
+                "macOS Screen Recording permission not granted yet — please enable Terminal / desktop-helper in System Settings -> Privacy & Security -> Screen Recording"
+            );
+        }
+    }
 }
 
 /// Enumerate all capturable monitors in the exact index order of `scrap::Display::all()`,
@@ -164,7 +244,48 @@ pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, String> {
         Ok(result)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let mac_list = mac_monitors::list_mac_monitors();
+        if !mac_list.is_empty() {
+            return Ok(mac_list
+                .into_iter()
+                .enumerate()
+                .map(|(idx, m)| MonitorInfo {
+                    index: idx,
+                    name: if m.primary {
+                        format!("主显示器 {}", idx + 1)
+                    } else {
+                        format!("外接显示器 {}", idx + 1)
+                    },
+                    width: m.width,
+                    height: m.height,
+                    x: m.x,
+                    y: m.y,
+                    primary: m.primary,
+                })
+                .collect());
+        }
+        let displays = Display::all().map_err(|e| e.to_string())?;
+        if displays.is_empty() {
+            return Err("no displays found".into());
+        }
+        Ok(displays
+            .into_iter()
+            .enumerate()
+            .map(|(idx, d)| MonitorInfo {
+                index: idx,
+                name: format!("Display {}", idx + 1),
+                width: d.width() as u32,
+                height: d.height() as u32,
+                x: 0,
+                y: 0,
+                primary: idx == 0,
+            })
+            .collect())
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let displays = Display::all().map_err(|e| e.to_string())?;
         if displays.is_empty() {

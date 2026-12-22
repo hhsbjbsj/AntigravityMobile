@@ -25,17 +25,34 @@ use tokio::sync::broadcast;
 
 use crate::protocol::{InputCommand, MonitorInfo};
 
-/// Returns true if the current process is running with Administrator (elevated)
-/// privileges on Windows, allowing `SendInput` to interact with elevated windows
-/// (such as game launchers, Task Manager, and installers) across UIPI.
+/// Returns true if the current process has elevated OS input-injection privileges:
+/// - Windows: Administrator token (can interact with elevated windows across UIPI)
+/// - macOS: Accessibility permission granted (`AXIsProcessTrusted()`)
+/// - Linux: true
 pub fn is_elevated() -> bool {
     #[cfg(windows)]
     {
         win_mouse::is_process_elevated()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        false
+        mac_access::is_accessibility_trusted()
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        true
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_access {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    pub fn is_accessibility_trusted() -> bool {
+        unsafe { AXIsProcessTrusted() }
     }
 }
 

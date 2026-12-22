@@ -8,7 +8,7 @@
 
 [![最新版本](https://img.shields.io/github/v/release/hhsbjbsj/AntigravityMobile?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2563eb&style=flat-square)](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/hhsbjbsj/AntigravityMobile/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD&color=16a34a&style=flat-square)](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest)
-[![平台支持](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%20%2B%20Android%2010%2B-6366f1?style=flat-square)](#-30-%E7%A7%92%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B)
+[![平台支持](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%2B%20macOS%20%2B%20Android-6366f1?style=flat-square)](#-30-%E7%A7%92%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B)
 [![开源协议](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-f59e0b?style=flat-square)](LICENSE)
 
 [📥 下载最新版（Windows + Android）](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) · [⚡ 一行安装命令](#-30-秒快速上手) · [✨ 核心特性](#-核心特性全景) · [🏗️ 系统架构](#️-系统架构) · [❓ 常见问题](#-常见问题排查)
@@ -23,9 +23,9 @@
 
 ## ⚡ 30 秒快速上手
 
-### 第一步：电脑端一键部署（Windows 10 / 11）
+### 第一步：电脑端一键部署（Windows & macOS 全支持）
 
-无需配置 Git、Rust 或手动编译。打开 Windows PowerShell，粘贴下面任意一行命令即可自动完成：**下载最新便携包（含预编译多屏引擎）→ 自动装依赖 → 桌面生成托盘快捷方式 → 自动启动并弹出高清扫码页**：
+**💻 Windows 10 / 11 一行自动安装**（PowerShell 粘贴即可：自动下载便携包 + 依赖 + 桌面托盘快捷方式 + 弹出扫码页）：
 
 ```powershell
 # 国内镜像加速（推荐）
@@ -35,9 +35,19 @@ irm https://ghfast.top/https://raw.githubusercontent.com/hhsbjbsj/AntigravityMob
 irm https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install.ps1 | iex
 ```
 
-> **手动下载方式**：也可直接前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载 `AntigravityMobile-v*-Windows.zip` 解压后运行：
-> - **`start-tray.bat`**（推荐）：零黑窗静默驻留右下角系统托盘，右键即可弹出扫码页、一键复制地址、开启开机自启或重启服务。
-> - **`start.bat`**：控制台日志模式，直接打印本机局域网 IP、Tailscale IP 与兼容中文 CMD 的清晰二维码。
+**🍎 macOS（Apple Silicon / Intel）一行自动安装**（终端粘贴即可：自动下载原生 macOS 控屏引擎 + 桌面启动图标）：
+
+```bash
+# 国内镜像加速（推荐）
+curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install-macos.sh | bash
+
+# GitHub 官方源
+curl -fsSL https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install-macos.sh | bash
+```
+
+> **手动下载方式**：前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载对应系统的便携包：
+> - **Windows**：解压 `AntigravityMobile-v*-Windows.zip` 后直接双击 **`点我一键启动.bat`**（或 `start-tray.bat` 托盘版 / `start.bat` 控制台版）。
+> - **macOS**：解压 `AntigravityMobile-v*-macOS.zip` 后双击 **`点我一键启动-macOS.command`**（首次远程控屏需在「系统设置 → 隐私与安全性」中开启「屏幕录制」与「辅助功能」）。
 
 ### 第二步：手机端安装与秒连（Android 10+）
 
@@ -124,6 +134,8 @@ irm https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/in
 
 ## 📈 演进里程碑
 
+- **`v1.9.4`**：正式新增 **macOS 全平台适配**（`AntigravityMobile-v*-macOS.zip` 便携包、CoreGraphics Retina 逻辑坐标多屏控屏、macOS 辅助功能/录屏权限引导、原生 `pbcopy/pbpaste` 剪贴板、`~/Library/Application Support` 自动 CDP 发现、双击 `.command` 一键启动与 `curl` 一行安装脚本）。
+- **`v1.9.3`**：替换为**纯净原生 Google Antigravity 彩虹图标（纯白底无暗圈）** + 新增根目录 `点我一键启动.bat` + Node 启动自动拉起 `desktop-helper` 兜底引擎。
 - **`v1.9.2`**：全面重构对话长文原生 Compose 富文本排版引擎（`RichMessageView`）——精致字号与 1.58× 呼吸行距、清晰段落留白、列表悬挂缩进、行内代码徽章高亮、可一键复制的独立代码块卡片、引用竖条、横向滚动表格与自由划词复制。
 - **`v1.9.0–v1.9.1`**：新增**手机端模型切换 + ChatGPT 风格推理强度滑块（低 / 中 / 高 / 超高）** + 键盘零空白修复 + Windows 静态链接 `desktop-helper.exe`（免 VC++ 运行库）与屏幕权限/配对状态诊断提示。
 - **`v1.8.1–v1.8.2`**：升级纯 Win32 `SendInput` 鼠标点击/滚轮注入 + Windows 托盘/控制台标准 UAC 管理员提权（解锁米哈游启动器、任务管理器等高权限窗口）+ 真正零黑框托盘子进程 + 修复工作区根目录识别与文件列表越界自动回退。

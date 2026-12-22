@@ -11,19 +11,20 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::sleep;
 
-/// Locate `scripts/start-bridge.bat`, honouring an override env var, else
-/// walking up from the executable's directory to find the repo root.
-fn find_bridge_bat() -> Option<PathBuf> {
+/// Locate `scripts/start-bridge.bat` (Windows) or `scripts/start-bridge.sh` (macOS/Linux),
+/// honouring an override env var, else walking up from the executable's directory.
+fn find_bridge_script() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("HELPER_BRIDGE").or_else(|_| std::env::var("RUSTDESK_HELPER_BRIDGE")) {
         let pb = PathBuf::from(p);
         if pb.is_file() {
             return Some(pb);
         }
     }
+    let script_name = if cfg!(windows) { "start-bridge.bat" } else { "start-bridge.sh" };
     let exe = std::env::current_exe().ok()?;
     let mut dir: &Path = exe.parent()?;
     loop {
-        let candidate = dir.join("scripts").join("start-bridge.bat");
+        let candidate = dir.join("scripts").join(script_name);
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -33,33 +34,37 @@ fn find_bridge_bat() -> Option<PathBuf> {
 
 /// Spawn-and-supervise loop. Runs forever; never returns under normal use.
 pub async fn supervise_bridge() {
-    let bat = match find_bridge_bat() {
+    let script = match find_bridge_script() {
         Some(b) => b,
         None => {
             log::error!(
-                "start-bridge.bat not found (set HELPER_BRIDGE to its full path). \
+                "bridge startup script not found (set HELPER_BRIDGE to its full path). \
                  Node bridge will NOT be auto-started."
             );
             return;
         }
     };
-    let repo_root = bat
+    let repo_root = script
         .parent()
         .and_then(|p| p.parent())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
 
-    log::info!("supervising Node bridge via {}", bat.display());
+    log::info!("supervising Node bridge via {}", script.display());
 
     let no_window = std::env::var("MOBILE_NO_WINDOW").ok().as_deref() == Some("1");
     let mut backoff = Duration::from_secs(1);
     loop {
-        // `cmd /c <bat>` runs the batch in this console; MOBILE_SUPERVISED skips its pause.
-        // In tray mode (MOBILE_NO_WINDOW=1), pass CREATE_NO_WINDOW so no stray black CMD pops up.
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/c")
-            .arg(&bat)
-            .current_dir(&repo_root)
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.arg("/c").arg(&script);
+            c
+        } else {
+            let mut c = Command::new("bash");
+            c.arg(&script);
+            c
+        };
+        cmd.current_dir(&repo_root)
             .env("MOBILE_SUPERVISED", "1");
         #[cfg(windows)]
         if no_window {

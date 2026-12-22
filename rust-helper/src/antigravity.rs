@@ -14,26 +14,41 @@ use std::time::Duration;
 
 const DEBUG_PORT: u16 = 9333;
 
-/// Locate Antigravity.exe (ANTIGRAVITY_PATH override, else the usual install dirs).
+/// Locate Antigravity executable/app bundle (ANTIGRAVITY_PATH override, else OS install dirs).
 fn find_exe() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("ANTIGRAVITY_PATH") {
         let pb = PathBuf::from(p);
-        if pb.is_file() {
+        if pb.exists() {
             return Some(pb);
         }
     }
     let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        cands.push(PathBuf::from(&local).join("Programs/Antigravity/Antigravity.exe"));
-        cands.push(PathBuf::from(&local).join("Antigravity/Antigravity.exe"));
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            cands.push(PathBuf::from(&local).join("Programs/Antigravity/Antigravity.exe"));
+            cands.push(PathBuf::from(&local).join("Antigravity/Antigravity.exe"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            cands.push(PathBuf::from(pf).join("Antigravity/Antigravity.exe"));
+        }
+        if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+            cands.push(PathBuf::from(pf86).join("Antigravity/Antigravity.exe"));
+        }
+        cands.into_iter().find(|p| p.is_file())
     }
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        cands.push(PathBuf::from(pf).join("Antigravity/Antigravity.exe"));
+    #[cfg(target_os = "macos")]
+    {
+        cands.push(PathBuf::from("/Applications/Antigravity.app"));
+        if let Ok(home) = std::env::var("HOME") {
+            cands.push(PathBuf::from(home).join("Applications/Antigravity.app"));
+        }
+        cands.into_iter().find(|p| p.exists())
     }
-    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
-        cands.push(PathBuf::from(pf86).join("Antigravity/Antigravity.exe"));
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        cands.into_iter().find(|p| p.is_file())
     }
-    cands.into_iter().find(|p| p.is_file())
 }
 
 /// Cheap reachability probe: is something accepting connections on the CDP port?
@@ -43,11 +58,22 @@ fn cdp_reachable() -> bool {
 }
 
 fn antigravity_running() -> bool {
-    Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq Antigravity.exe", "/NH"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("antigravity.exe"))
-        .unwrap_or(false)
+    #[cfg(windows)]
+    {
+        Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq Antigravity.exe", "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("antigravity.exe"))
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("pgrep")
+            .args(["-if", "Antigravity"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
 }
 
 /// Ensure the Antigravity 2.0 app is running with CDP. Runs on its own thread so
@@ -76,12 +102,14 @@ pub fn ensure_running() {
             if antigravity_running() {
                 if std::env::var("ANTIGRAVITY_FORCE_RELAUNCH").ok().as_deref() == Some("1") {
                     log::warn!("Antigravity is running without CDP — ANTIGRAVITY_FORCE_RELAUNCH=1 set, relaunching");
+                    #[cfg(windows)]
                     let _ = Command::new("taskkill").args(["/IM", "Antigravity.exe", "/F"]).output();
+                    #[cfg(not(windows))]
+                    let _ = Command::new("pkill").args(["-if", "Antigravity"]).output();
                     std::thread::sleep(Duration::from_millis(1500));
                 } else {
                     log::warn!(
-                        "Antigravity is already running without CDP on {DEBUG_PORT} — skipping auto-kill to avoid interrupting your active session. \
-                         (To enable CDP, close Antigravity manually and relaunch via start.bat, or set ANTIGRAVITY_FORCE_RELAUNCH=1)"
+                        "Antigravity is already running without CDP on {DEBUG_PORT} — skipping auto-kill to avoid interrupting your active session."
                     );
                     return;
                 }
@@ -91,10 +119,19 @@ pub fn ensure_running() {
                 "launching Antigravity 2.0 with --remote-debugging-port={DEBUG_PORT}: {}",
                 exe.display()
             );
-            match Command::new(&exe)
-                .arg(format!("--remote-debugging-port={DEBUG_PORT}"))
-                .spawn()
-            {
+            let spawn_res = if cfg!(target_os = "macos") {
+                Command::new("open")
+                    .arg("-a")
+                    .arg(&exe)
+                    .arg("--args")
+                    .arg(format!("--remote-debugging-port={DEBUG_PORT}"))
+                    .spawn()
+            } else {
+                Command::new(&exe)
+                    .arg(format!("--remote-debugging-port={DEBUG_PORT}"))
+                    .spawn()
+            };
+            match spawn_res {
                 Ok(_) => {
                     // Wait briefly and confirm CDP came up (best-effort log only).
                     for _ in 0..30 {

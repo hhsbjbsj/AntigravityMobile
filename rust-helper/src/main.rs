@@ -32,7 +32,9 @@ async fn main() {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
 
     if input::is_elevated() {
-        log::info!("desktop-helper starting (multi-monitor enabled, ADMINISTRATOR elevated — full UIPI control)");
+        log::info!("desktop-helper starting (multi-monitor enabled, full input permissions active)");
+    } else if cfg!(target_os = "macos") {
+        log::warn!("desktop-helper starting (macOS Accessibility permission not granted yet — enable Terminal / desktop-helper in System Settings -> Privacy & Security -> Accessibility for mouse/keyboard control)");
     } else {
         log::warn!("desktop-helper starting (multi-monitor enabled, STANDARD user — Windows UIPI blocks clicking Administrator windows like game launchers / Task Manager)");
     }

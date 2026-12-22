@@ -2298,13 +2298,22 @@ app.get('/api/screen/live.jpg', async (req, res) => {
 
 // Antigravity install discovery (mirrors the Rust helper).
 function findAntigravityExe(kind) {
+    const envOverride = kind === 'ide' ? process.env.ANTIGRAVITY_IDE_PATH : process.env.ANTIGRAVITY_PATH;
+    const configOverride = kind === 'ide' ? null : Config.getConfig('antigravityPath');
+    if (process.platform === 'darwin') {
+        const appName = kind === 'ide' ? 'Antigravity IDE.app' : 'Antigravity.app';
+        const candidates = [
+            configOverride,
+            envOverride,
+            join('/Applications', appName),
+            join(homedir(), 'Applications', appName),
+        ].filter(Boolean);
+        return candidates.find(p => existsSync(p)) || null;
+    }
     const local = process.env.LOCALAPPDATA || '';
     const pf = process.env.PROGRAMFILES || '';
     const sub = kind === 'ide' ? 'Antigravity IDE' : 'Antigravity';
     const exe = kind === 'ide' ? 'Antigravity IDE.exe' : 'Antigravity.exe';
-    const envOverride = kind === 'ide' ? process.env.ANTIGRAVITY_IDE_PATH : process.env.ANTIGRAVITY_PATH;
-    // A path saved via the setup wizard wins for the 2.0 app.
-    const configOverride = kind === 'ide' ? null : Config.getConfig('antigravityPath');
     const candidates = [
         configOverride,
         envOverride,
@@ -2974,9 +2983,12 @@ app.post('/api/files/upload', uploadAny.array('files'), (req, res) => {
 // Clipboard sync (phone <-> PC) via PowerShell Get/Set-Clipboard.
 app.get('/api/clipboard', (req, res) => {
     try {
-        const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Raw']);
+        const child = process.platform === 'darwin'
+            ? spawn('pbpaste')
+            : spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Raw']);
         let out = '';
         child.stdout.on('data', d => { out += d.toString(); });
+        child.on('error', e => res.status(500).json({ error: e.message }));
         child.on('close', () => res.json({ text: out.replace(/\r\n$/, '') }));
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -2986,6 +2998,16 @@ app.get('/api/clipboard', (req, res) => {
 app.post('/api/clipboard', (req, res) => {
     try {
         const text = String(req.body?.text ?? '');
+        if (process.platform === 'darwin') {
+            const child = spawn('pbcopy');
+            child.on('error', e => res.status(500).json({ success: false, error: e.message }));
+            child.on('close', (code) => {
+                if (code === 0) res.json({ success: true });
+                else res.status(500).json({ success: false, error: `exit ${code}` });
+            });
+            child.stdin.end(text);
+            return;
+        }
         // Pass the text via env to avoid any quoting/escaping issues.
         const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:AGCLIP'], {
             env: { ...process.env, AGCLIP: text },
@@ -3235,15 +3257,15 @@ CDP.screenEvents.on('frame', (b64) => {
 HelperBridge.start();
 
 // Foolproof auto-sidecar: if someone (or an AI assistant) starts the bridge via
-// `npm start` / `node src/http-server.mjs` instead of `start-tray.bat` / `start.bat`,
-// automatically spawn `desktop-helper.exe` in sidecar mode so the Screen tab has full
-// whole-desktop capture + native mouse/keyboard control out of the box!
-if (process.platform === 'win32' && process.env.MOBILE_SUPERVISED !== '1' && process.env.MOBILE_NO_HELPER !== '1') {
+// `npm start` / `node src/http-server.mjs` instead of `start-tray.bat` / `点我一键启动-macOS.command`,
+// automatically spawn `desktop-helper` in sidecar mode so the Screen tab has full
+// whole-desktop capture + native mouse/keyboard control on BOTH Windows and macOS!
+if ((process.platform === 'win32' || process.platform === 'darwin') && process.env.MOBILE_SUPERVISED !== '1' && process.env.MOBILE_NO_HELPER !== '1') {
     setTimeout(() => {
         if (HelperBridge.isConnected()) return;
         const exe = findHelperExe();
         if (!exe) {
-            console.log('⚠️  未找到 desktop-helper.exe，屏幕页将仅支持窗口预览。请下载完整 Windows 便携包。');
+            console.log('⚠️  未找到 desktop-helper 桌面控制程序，屏幕页将仅支持窗口预览。请下载对应系统（Windows / macOS）的完整便携包。');
             return;
         }
         try {
@@ -3256,7 +3278,7 @@ if (process.platform === 'win32' && process.env.MOBILE_SUPERVISED !== '1' && pro
                 env: { ...process.env, HELPER_NO_SUPERVISE: '1', MOBILE_NO_WINDOW: '1' },
             }).unref();
         } catch (e) {
-            console.log(`⚠️  自动启动 desktop-helper.exe 失败: ${e.message}`);
+            console.log(`⚠️  自动启动 desktop-helper 失败: ${e.message}`);
         }
     }, 1200);
 }
