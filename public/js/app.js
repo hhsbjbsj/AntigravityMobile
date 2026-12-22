@@ -13,9 +13,9 @@ async function init() {
     refreshTaskQueue();
     loadAssistChatHistory();
     loadAssistStatusBadge();
-    // Usage (model quota) shown front-and-centre on the main view; refresh periodically.
-    loadQuota('usageHero');
-    setInterval(() => loadQuota('usageHero'), 60000);
+    // Usage (model quota) shown front-and-centre on the main view; refresh silently in background.
+    loadQuota('usageHero', false, true);
+    setInterval(() => loadQuota('usageHero', false, true), 60000);
 }
 
 init();

@@ -69,7 +69,7 @@
         let quotaData = null;
         let quotaInflight = null;
 
-        async function loadQuota(containerId = 'quotaContainer', force = false) {
+        async function loadQuota(containerId = 'quotaContainer', force = false, background = false) {
             const container = document.getElementById(containerId);
             if (!container) return;
 
@@ -85,7 +85,10 @@
 
             try {
                 if (!quotaInflight || force) {
-                    const url = `${serverUrl}/api/quota${force ? '?force=1' : ''}`;
+                    const params = [];
+                    if (force) params.push('force=1');
+                    if (background) params.push('background=1');
+                    const url = `${serverUrl}/api/quota${params.length ? '?' + params.join('&') : ''}`;
                     quotaInflight = authFetch(url).then(r => r.json()).finally(() => { quotaInflight = null; });
                 }
                 const data = await quotaInflight;

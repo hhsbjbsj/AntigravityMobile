@@ -155,7 +155,7 @@ Antigravity.exe --remote-debugging-port=9333
 | 屏幕标签黑屏 / 无法操控 | 确认 `desktop-helper.exe` 正在运行且 Antigravity 窗口未最小化 |
 | 手机点击无反应 / 403 | 需先完成设备配对：在 App「设置」输入电脑控制台或 `/setup` 显示的 6 位配对码 |
 | 自动同意未生效 | 确认管理后台顶部 CDP 状态为绿色已连接，并在「概览」打开自动同意开关 |
-| 配额不显示 | 请确认 Antigravity 正在运行并已登录账号（仅限 Windows） |
+| 配额不显示 | 桥接服务采用三层自动回退：① 优先调用官方 `agy usage --json`（静默无打扰，Windows 可在 PowerShell 运行 `irm https://antigravity.google/cli/install.ps1 \| iex` 一键安装）；② 未装 CLI 时通过 CDP 自动读取 Antigravity 窗口里的「模型与用量」面板（请确保窗口未最小化）；③ 兼容旧版语言服务。 |
 | 忘记 PIN 码 | 在管理后台 → **服务** 页面点击 **清除 PIN** |
 | Telegram 无通知 | 默认关闭，请检查 Token / Chat ID 是否正确，点击「发送测试消息」验证 |
 | 隧道无法启动 | 请确认已安装 `cloudflared` 且已启用 PIN 码认证 |

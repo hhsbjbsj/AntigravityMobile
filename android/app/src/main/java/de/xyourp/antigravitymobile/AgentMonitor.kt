@@ -85,7 +85,7 @@ object AgentMonitor {
         scope.launch {
             val alerted = mutableSetOf<String>()
             while (true) {
-                runCatching { repo.api.quota() }.getOrNull()?.let { q ->
+                runCatching { repo.api.quota(background = true) }.getOrNull()?.let { q ->
                     if (q.available) {
                         q.models.forEach { m ->
                             val key = m.name

@@ -48,15 +48,22 @@ private data class ProviderUsage(
 )
 
 private fun providerOf(modelName: String): String = when {
+    listOf("credit", "积分").any { modelName.contains(it, true) } -> "AI 积分"
     listOf("claude", "opus", "sonnet", "haiku", "anthropic").any { modelName.contains(it, true) } -> "Anthropic"
-    listOf("gemini", "neon", "carbon", "helium", "hydrogen", "argon", "orchestrator").any { modelName.contains(it, true) } -> "Gemini"
+    listOf("gemini", "neon", "carbon", "helium", "hydrogen", "argon", "orchestrator").any { modelName.contains(it, true) } -> when {
+        listOf("5-hour", "5h", "5小时").any { modelName.contains(it, true) } -> "Gemini（5小时）"
+        listOf("week", "每周", "本周").any { modelName.contains(it, true) } -> "Gemini（每周）"
+        else -> "Gemini"
+    }
     listOf("gpt", "openai", "oss").any { modelName.contains(it, true) } -> "OpenAI"
+    listOf("5-hour", "5h", "5小时").any { modelName.contains(it, true) } -> "5小时配额"
+    listOf("week", "每周", "本周").any { modelName.contains(it, true) } -> "每周配额"
     else -> "其他"
 }
 
 /** Collapse models into one entry per provider (same-provider models share a quota). */
 private fun groupByProvider(models: List<QuotaModelInfo>): List<ProviderUsage> {
-    val order = listOf("Anthropic", "Gemini", "OpenAI", "其他")
+    val order = listOf("Gemini", "Gemini（5小时）", "Gemini（每周）", "Anthropic", "OpenAI", "5小时配额", "每周配额", "AI 积分", "其他")
     return models.groupBy { providerOf(it.name) }.map { (provider, list) ->
         // Within a provider the quota is shared; take the most-consumed as representative.
         val remaining = list.minOf { it.remainingPercent }.coerceIn(0, 100)

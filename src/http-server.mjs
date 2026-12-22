@@ -1757,11 +1757,12 @@ app.get('/api/chat/status', (req, res) => {
 // Quota Endpoints - Model quota data from Antigravity
 // ============================================================================
 
-// Get model quota data (pass ?force=1 to bypass 15s cache and rescan)
+// Get model quota data (pass ?force=1 to bypass cache; ?background=1 skips active CDP UI peek)
 app.get('/api/quota', async (req, res) => {
     try {
         const force = req.query.force === '1' || req.query.force === 'true';
-        const quota = await QuotaService.getQuota({ force });
+        const background = req.query.background === '1' || req.query.background === 'true';
+        const quota = await QuotaService.getQuota({ force, background });
         res.json(quota);
     } catch (e) {
         res.status(500).json({ available: false, error: e.message, models: [] });
@@ -1801,7 +1802,7 @@ app.get('/api/quota/diag', localhostOnly, (req, res) => {
 // Get current model and mode (dynamically merges live quota models with latest catalog)
 app.get('/api/models', async (req, res) => {
     try {
-        const quota = await QuotaService.getQuota().catch(() => null);
+        const quota = await QuotaService.getQuota({ background: true }).catch(() => null);
         const liveNames = (quota?.available && Array.isArray(quota.models)) ? quota.models.map(m => m.name) : [];
         const result = await CDP.getAvailableModels(liveNames);
         const modeResult = await CDP.getModelAndMode();

@@ -2184,3 +2184,241 @@ export async function clickElementByXPath(xpath) {
         ws.on('error', () => resolve({ success: false, error: 'WebSocket error' }));
     });
 }
+
+/**
+ * Extract live model quota directly from Antigravity's own rendered UI via CDP
+ * (Settings > Models & Usage or Model Selector > View Usage).
+ * Zero extra tools required — works out-of-the-box on Antigravity v2.42+ Desktop App!
+ *
+ * @param {{ allowClick?: boolean }} [options]
+ * @returns {Promise<{ available: boolean, items: Array, planName?: string, source?: string, debug?: object }>}
+ */
+export async function extractQuotaFromUI({ allowClick = true } = {}) {
+    return withCdpLock(async () => {
+        const target = await findEditorTarget();
+        if (!target) return { available: false, items: [], debug: { reason: 'no_cdp_target' } };
+
+        const client = await connectToTarget(target);
+        try {
+            const SCRIPT = `(async () => {
+                const allowClick = ${JSON.stringify(Boolean(allowClick))};
+                const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+                const origPath = location.pathname;
+                let openedPopover = false;
+                let openedSettings = false;
+
+                function isVisible(el) {
+                    if (!el || el.nodeType !== 1) return false;
+                    const st = getComputedStyle(el);
+                    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                }
+
+                function parseQuotaFromRoot(root) {
+                    if (!root) return { items: [], planName: null };
+                    const items = [];
+                    const seen = new Set();
+
+                    const textAll = (root.innerText || '');
+                    const planMatch = textAll.match(/(Google AI Ultra|Google AI Pro|Google AI Plus|Gemini Team Premium|Gemini Team Standard|Gemini Enterprise|Antigravity Starter Quota|Workspace Pay-As-You-Go)/i);
+                    const planName = planMatch ? planMatch[1] : null;
+
+                    const isQuotaLabel = (s) => /(gemini|neon|carbon|helium|hydrogen|argon|orchestrator|claude|opus|sonnet|haiku|gpt|openai|5[\s-]?hour|5h|weekly|daily|ai credit|credit|quota|limit|模型|5小时|每周|本周|积分|配额)/i.test(s);
+
+                    // Strategy 1: ARIA progressbar / <progress> elements inside usage cards
+                    const bars = [...root.querySelectorAll('[role="progressbar"], progress')].filter(isVisible);
+                    for (const bar of bars) {
+                        let card = bar.parentElement;
+                        for (let i = 0; i < 6 && card && card !== root; i++) {
+                            const t = (card.innerText || '').trim();
+                            if (t.length >= 6 && t.length <= 500 && (/\d+\s*%/.test(t) || isQuotaLabel(t))) break;
+                            card = card.parentElement;
+                        }
+                        if (!card) continue;
+                        const cardText = (card.innerText || '').replace(/\r/g, '');
+                        const lines = cardText.split('\n').map(l => l.trim()).filter(Boolean);
+                        if (lines.length === 0) continue;
+
+                        let pct = null;
+                        const vNow = parseFloat(bar.getAttribute('aria-valuenow') ?? bar.getAttribute('value'));
+                        const vMax = parseFloat(bar.getAttribute('aria-valuemax') ?? bar.getAttribute('max') ?? '100');
+                        if (!Number.isNaN(vNow) && vMax > 0) {
+                            pct = Math.round((vNow / vMax) * 100);
+                        }
+                        const pctMatch = cardText.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+                        if (pct === null && pctMatch) pct = Math.round(parseFloat(pctMatch[1]));
+                        if (pct === null) continue;
+
+                        const saysUsed = /(used|consumed|已用|已使用)/i.test(cardText) && !/(remaining|left|available|剩余|可用)/i.test(cardText);
+                        const remainingPercent = Math.max(0, Math.min(100, saysUsed ? 100 - pct : pct));
+
+                        const resetMatch = cardText.match(/(?:resets?\s+(?:in\s+)?|refresh(?:es)?\s+(?:in\s+)?|重置[^\\n]{0,20}|后重置)([^\\n]{1,40})/i)
+                            || cardText.match(/(\d+\s*[dhms]\s*(?:\d+\s*[hms])?|\d+\s*(?:天|小时|分钟)(?:\s*\d+\s*(?:小时|分钟))?)/i);
+                        const resetIn = resetMatch ? resetMatch[0].replace(/^resets?\s+(?:in\s+)?/i, '').trim().slice(0, 40) : null;
+
+                        const labelLine = lines.find(l => isQuotaLabel(l) && !/^\d+\s*%/.test(l) && !/^resets?/i.test(l))
+                            || lines.find(l => !/^\d+\s*%/.test(l) && l.length < 60)
+                            || '模型配额';
+                        const name = labelLine.replace(/\s*\d{1,3}%\s*.*$/, '').trim().slice(0, 60);
+                        const key = name.toLowerCase();
+                        if (!name || seen.has(key)) continue;
+                        seen.add(key);
+                        items.push({ name, remainingPercent, usedPercent: 100 - remainingPercent, resetIn });
+                    }
+
+                    // Strategy 2: Line-window text parser (handles custom CSS bars without role="progressbar")
+                    if (items.length === 0) {
+                        const lines = textAll.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                        for (let i = 0; i < lines.length; i++) {
+                            const line = lines[i];
+                            const pm = line.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+                            if (!pm) continue;
+                            const win = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 3)).join(' | ');
+                            if (!isQuotaLabel(win)) continue;
+
+                            const rawPct = Math.round(parseFloat(pm[1]));
+                            const saysUsed = /(used|consumed|已用|已使用)/i.test(win) && !/(remaining|left|available|剩余|可用)/i.test(win);
+                            const remainingPercent = Math.max(0, Math.min(100, saysUsed ? 100 - rawPct : rawPct));
+
+                            let name = line.replace(/\d{1,3}(?:\.\d+)?\s*%.*$/, '').trim();
+                            if (!name || !isQuotaLabel(name)) {
+                                for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
+                                    if (isQuotaLabel(lines[j]) && !/^\d+\s*%/.test(lines[j])) { name = lines[j]; break; }
+                                }
+                            }
+                            name = (name || '模型配额').replace(/\s+/g, ' ').trim().slice(0, 60);
+                            const resetMatch = win.match(/(?:resets?\s+(?:in\s+)?|后重置)([^|]{1,35})/i);
+                            const resetIn = resetMatch ? resetMatch[1].trim().slice(0, 40) : null;
+                            const key = name.toLowerCase();
+                            if (seen.has(key)) continue;
+                            seen.add(key);
+                            items.push({ name, remainingPercent, usedPercent: 100 - remainingPercent, resetIn });
+                        }
+                    }
+
+                    return { items, planName };
+                }
+
+                const debug = { steps: [] };
+                try {
+                    // 1. Passive check on currently visible dialogs / settings views (0 clicks)
+                    const activeModal = document.querySelector('[role="dialog"], [data-testid*="usage"], [data-testid*="settings"]');
+                    if (activeModal && isVisible(activeModal)) {
+                        const passive = parseQuotaFromRoot(activeModal);
+                        if (passive.items.length > 0) {
+                            debug.steps.push('passive_modal_hit');
+                            return { available: true, ...passive, source: 'cdp_ui_passive', debug };
+                        }
+                    }
+
+                    if (!allowClick) {
+                        return { available: false, items: [], debug: { reason: 'passive_only_no_modal' } };
+                    }
+
+                    // 2. Active peek Path A: Model Selector -> check popover -> click "View Usage" if present
+                    const modelBtn = document.querySelector('[aria-label^="Select model, current:"]')
+                        || [...document.querySelectorAll('button')].find(b => isVisible(b) && /(gemini|neon|carbon|helium|claude|orchestrator)/i.test(b.innerText || '') && (b.innerText || '').length < 50);
+
+                    if (modelBtn && isVisible(modelBtn)) {
+                        debug.steps.push('click_model_selector');
+                        modelBtn.click();
+                        openedPopover = true;
+                        await sleep(450);
+
+                        const pop = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]')]
+                            .filter(isVisible)
+                            .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
+
+                        if (pop) {
+                            // Look for "View Usage" / "Models & Usage" inside the popover
+                            const viewUsageBtn = [...pop.querySelectorAll('button, a, [role="menuitem"]')].find(el =>
+                                isVisible(el) && /(view usage|models\s*&\s*usage|usage|quota|查看用量|用量)/i.test((el.innerText || el.getAttribute('aria-label') || '').trim())
+                            );
+                            if (viewUsageBtn) {
+                                debug.steps.push('click_view_usage');
+                                viewUsageBtn.click();
+                                openedSettings = true;
+                                await sleep(800);
+                                const usageView = [...document.querySelectorAll('[role="dialog"], main, [data-testid*="settings"], [data-testid*="usage"]')]
+                                    .filter(isVisible)
+                                    .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || document.body;
+                                const parsed = parseQuotaFromRoot(usageView);
+                                if (parsed.items.length > 0) {
+                                    return { available: true, ...parsed, source: 'cdp_ui_usage_panel', debug };
+                                }
+                            }
+                            const fromPop = parseQuotaFromRoot(pop);
+                            if (fromPop.items.length > 0) {
+                                return { available: true, ...fromPop, source: 'cdp_ui_model_popover', debug };
+                            }
+                        }
+                    }
+
+                    // 3. Active peek Path B: Sidebar Settings -> Models & Usage
+                    if (openedPopover) {
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                        await sleep(200);
+                        openedPopover = false;
+                    }
+
+                    const settingsBtn = document.querySelector('a[href*="settings"], button[aria-label*="Settings" i], [data-testid*="settings-button"]')
+                        || [...document.querySelectorAll('button, a')].find(el => isVisible(el) && /^(settings|设置)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim()));
+
+                    if (settingsBtn && isVisible(settingsBtn)) {
+                        debug.steps.push('click_settings');
+                        settingsBtn.click();
+                        openedSettings = true;
+                        await sleep(600);
+
+                        const modelsTab = [...document.querySelectorAll('button, a, [role="tab"], [role="menuitem"]')].find(el =>
+                            isVisible(el) && /(models\s*&\s*usage|usage|quota|模型与用量|用量)/i.test((el.innerText || '').trim())
+                        );
+                        if (modelsTab) {
+                            debug.steps.push('click_models_usage_tab');
+                            modelsTab.click();
+                            await sleep(800);
+                        }
+
+                        const settingsRoot = [...document.querySelectorAll('[role="dialog"], main')]
+                            .filter(isVisible)
+                            .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || document.body;
+                        const parsed = parseQuotaFromRoot(settingsRoot);
+                        if (parsed.items.length > 0) {
+                            return { available: true, ...parsed, source: 'cdp_ui_settings', debug };
+                        }
+                        debug.settingsTextSample = (settingsRoot.innerText || '').slice(0, 300);
+                    }
+
+                    return { available: false, items: [], debug };
+                } finally {
+                    // Always restore the desktop UI back to the user's conversation!
+                    if (openedPopover || openedSettings) {
+                        try {
+                            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                            await sleep(120);
+                            const closeBtn = document.querySelector('[role="dialog"] button[aria-label*="Close" i], [role="dialog"] button[aria-label*="关闭"]');
+                            if (closeBtn && isVisible(closeBtn)) closeBtn.click();
+                            await sleep(120);
+                            if (location.pathname !== origPath) {
+                                history.back();
+                            }
+                        } catch {}
+                    }
+                }
+            })()`;
+
+            const res = await client.send('Runtime.evaluate', {
+                expression: SCRIPT,
+                returnByValue: true,
+                awaitPromise: true,
+            }, 15000);
+
+            return res?.result?.value || { available: false, items: [], debug: { reason: 'empty_eval' } };
+        } catch (e) {
+            return { available: false, items: [], debug: { reason: 'cdp_error', error: e.message } };
+        } finally {
+            client.close();
+        }
+    });
+}
