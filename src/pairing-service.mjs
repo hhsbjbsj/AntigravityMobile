@@ -89,7 +89,13 @@ export function rotateCode() {
 }
 
 export function isAuthorized(token) {
-    return isPaired(token) || process.env.MOBILE_SKIP_AUTH_PROMPT === '1' || !state.code;
+    if (isPaired(token) || !state.code) return true;
+    if (process.env.MOBILE_REQUIRE_PAIRING === '1' || process.env.MOBILE_TUNNEL_ACTIVE === '1') {
+        return false;
+    }
+    // Seamless LAN / Tailscale control out-of-the-box whether launched via start.bat,
+    // start-tray.bat, npm start, or an AI running `node src/http-server.mjs`.
+    return true;
 }
 
 /**

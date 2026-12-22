@@ -1629,6 +1629,7 @@ app.post('/api/admin/tunnel/start', localhostOnly, async (req, res) => {
     }
     const result = await Tunnel.startTunnel(HTTP_PORT);
     if (result.success) {
+        process.env.MOBILE_TUNNEL_ACTIVE = '1';
         emitEvent('success', `远程隧道已启动：${result.url}`);
     } else {
         emitEvent('error', `远程隧道启动失败：${result.error}`);
@@ -1639,6 +1640,7 @@ app.post('/api/admin/tunnel/start', localhostOnly, async (req, res) => {
 // Stop tunnel
 app.post('/api/admin/tunnel/stop', localhostOnly, (req, res) => {
     const result = Tunnel.stopTunnel();
+    process.env.MOBILE_TUNNEL_ACTIVE = '0';
     emitEvent('info', '远程隧道已停止');
     res.json(result);
 });
@@ -3232,6 +3234,33 @@ CDP.screenEvents.on('frame', (b64) => {
 });
 HelperBridge.start();
 
+// Foolproof auto-sidecar: if someone (or an AI assistant) starts the bridge via
+// `npm start` / `node src/http-server.mjs` instead of `start-tray.bat` / `start.bat`,
+// automatically spawn `desktop-helper.exe` in sidecar mode so the Screen tab has full
+// whole-desktop capture + native mouse/keyboard control out of the box!
+if (process.platform === 'win32' && process.env.MOBILE_SUPERVISED !== '1' && process.env.MOBILE_NO_HELPER !== '1') {
+    setTimeout(() => {
+        if (HelperBridge.isConnected()) return;
+        const exe = findHelperExe();
+        if (!exe) {
+            console.log('⚠️  未找到 desktop-helper.exe，屏幕页将仅支持窗口预览。请下载完整 Windows 便携包。');
+            return;
+        }
+        try {
+            console.log(`🖥️  检测到桌面助手未运行，正在自动拉起 sidecar: ${exe}`);
+            spawn(exe, [], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+                cwd: PROJECT_ROOT,
+                env: { ...process.env, HELPER_NO_SUPERVISE: '1', MOBILE_NO_WINDOW: '1' },
+            }).unref();
+        } catch (e) {
+            console.log(`⚠️  自动启动 desktop-helper.exe 失败: ${e.message}`);
+        }
+    }, 1200);
+}
+
 // ============================================================================
 // Start
 // ============================================================================
@@ -3280,6 +3309,7 @@ async function startServer() {
         console.log('🌐 Auto-starting tunnel...');
         const result = await Tunnel.startTunnel(HTTP_PORT);
         if (result.success) {
+            process.env.MOBILE_TUNNEL_ACTIVE = '1';
             emitEvent('success', `Tunnel auto-started: ${result.url}`);
         } else {
             emitEvent('error', `Tunnel auto-start failed: ${result.error}`);

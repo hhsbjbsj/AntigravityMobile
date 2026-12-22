@@ -85,8 +85,12 @@ async fn main() {
     // Bring up the Antigravity 2.0 app with CDP so the Chat tab + source toggle work.
     antigravity::ensure_running();
 
-    // Launch + supervise the Node bridge (one double-click boots everything).
-    tokio::spawn(supervisor::supervise_bridge());
+    // Launch + supervise the Node bridge unless running as a sidecar spawned by Node itself.
+    if std::env::var("HELPER_NO_SUPERVISE").ok().as_deref() != Some("1") {
+        tokio::spawn(supervisor::supervise_bridge());
+    } else {
+        log::info!("HELPER_NO_SUPERVISE=1 — running in sidecar mode (Node bridge already active)");
+    }
 
     // Serve the localhost WS until killed.
     if let Err(e) = server::run(addr, hub).await {

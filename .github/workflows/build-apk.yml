@@ -99,6 +99,7 @@ jobs:
           $stage = "dist-win/AntigravityMobile-Windows"
           New-Item -ItemType Directory -Force -Path "$stage/rust-helper/target/release" | Out-Null
 
+          Copy-Item "点我一键启动.bat" "$stage/"
           Copy-Item "start.bat" "$stage/"
           Copy-Item "start-tray.bat" "$stage/"
           Copy-Item "package.json" "$stage/"
@@ -110,28 +111,23 @@ jobs:
           Copy-Item "rust-helper/target/release/desktop-helper.exe" "$stage/rust-helper/target/release/"
 
           $guide = @(
-            "Antigravity Mobile 移动伴侣 v$ver — Windows 绿色便携版使用说明",
+            "Antigravity 手机伴侣 v$ver — 极简 3 步傻瓜指南",
             "================================================================",
             "",
-            "1. 前置要求：",
-            "   - 电脑已安装 Node.js 18+（未安装请前往 https://nodejs.org/ 下载）",
-            "   - 电脑已安装 Google Antigravity 桌面端",
-            "   - 如需外网/异地远程连接，电脑与手机各安装一个 Tailscale（https://tailscale.com/）",
+            "【第 1 步】完整解压本压缩包到任意文件夹（不要直接在压缩包里运行）",
+            "         确保电脑已安装 Node.js 18+（https://nodejs.org/）与 Google Antigravity。",
             "",
-            "2. 启动电脑端：",
-            "   - 请务必先将本压缩包【全部解压】到不含特殊符号的文件夹（不要直接在压缩包里双击）",
-            "   - 推荐双击运行 start-tray.bat（右下角托盘无黑框运行），或双击 start.bat（控制台模式）",
-            "   - 弹出 Windows 管理员权限确认框时请点「是」，这样才能远程点击与拖拽游戏启动器/任务管理器等高权限窗口",
-            "   - 首次运行会自动安装 Node 依赖，并拉起预编译双屏桌面助手 desktop-helper.exe 与端口 5000 桥接服务",
+            "【第 2 步】直接双击根目录的「点我一键启动.bat」",
+            "         - 弹出 Windows 管理员权限框时请点「是」（解锁所有窗口鼠标控制）",
+            "         - 首次运行会自动装依赖、在右下角托盘静默运行，并自动弹出高清二维码网页",
+            "         - （即使把文件夹交给 AI 执行 npm install && npm start，现在也会自动拉起桌面控制引擎）",
             "",
-            "3. 连接手机端：",
-            "   - 在安卓手机安装 AntigravityMobile-v$ver-Android.apk",
-            "   - 同 Wi-Fi 下直接点「搜局域网电脑」，或右键托盘图标打开扫码页用 App「扫码一键连接」",
+            "【第 3 步】手机安装 AntigravityMobile-v$ver-Android.apk",
+            "         - 打开 App，直接点「扫码一键连接」扫电脑上的二维码，或同 Wi-Fi 点「搜局域网电脑」即可秒连！",
             "",
-            "4. 如果屏幕页只能看不能点：",
-            "   - 检查电脑任务管理器中 desktop-helper.exe 是否在运行（若被杀毒软件/Windows Defender 拦截，请在安全中心恢复并加入信任）",
-            "   - 确认是通过根目录的 start-tray.bat 或 start.bat 启动（不要单独只运行 node src/http-server.mjs）",
-            "   - 若仅部分高权限窗口点不动，右键右下角托盘图标选「提权为管理员模式」即可"
+            "【如果屏幕页仍点不动（只看这一条）】",
+            "         打开电脑「Windows 安全中心 -> 病毒和威胁防护 -> 保护历史记录」，",
+            "         如果看到 desktop-helper.exe 被误拦截，点「允许/还原」，然后右键右下角托盘图标点「重启」即可！"
           ) -join "`r`n"
           [System.IO.File]::WriteAllText("$PWD/$stage/使用说明.txt", $guide, (New-Object System.Text.UTF8Encoding($false)))
 
