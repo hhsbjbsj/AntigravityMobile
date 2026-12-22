@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.MonitorInfo
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -174,14 +176,14 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         if (type == "mouseMoved") lastMoveSentMs = now
 
         val token = repo.socket.deviceToken()
-        val wsPayload = buildString {
-            append("""{"action":"mouse","type":"""").append(type)
-            append("""","x":""").append(nx.toDouble())
-            append(""","y":""").append(ny.toDouble())
-            append(""","button":"""").append(button)
-            append("""","token":"""").append(token.replace("\"", ""))
-            append(""""}""")
-        }
+        val wsPayload = buildJsonObject {
+            put("action", "mouse")
+            put("type", type)
+            put("x", nx.toDouble())
+            put("y", ny.toDouble())
+            put("button", button)
+            if (token.isNotBlank()) put("token", token)
+        }.toString()
         // Prefer the open WebSocket (strict FIFO TCP order + <10ms latency for smooth window dragging).
         if (repo.socket.send(wsPayload)) return
 
