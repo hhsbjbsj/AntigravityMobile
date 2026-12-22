@@ -600,7 +600,7 @@ private fun ArtifactViewer(art: Artifact, onNav: (String) -> Unit, onClose: () -
                 }
             }
             Box(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                ProseHtml(art.html)
+                RichMessageView(art.html)
             }
         }
     }
