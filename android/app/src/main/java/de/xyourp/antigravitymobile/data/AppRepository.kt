@@ -33,6 +33,7 @@ class AppRepository(private val settingsStore: SettingsStore) {
     val cursorOffsetY: Flow<Float> = settingsStore.cursorOffsetY
     val isMouseMode: Flow<Boolean> = settingsStore.isMouseMode
     val keepAliveEnabled: Flow<Boolean> = settingsStore.keepAliveEnabled
+    val savedHosts: Flow<List<SavedHost>> = settingsStore.savedHosts
     val lastTab: Flow<String?> = settingsStore.lastTab
 
     init {
@@ -46,8 +47,27 @@ class AppRepository(private val settingsStore: SettingsStore) {
 
     fun currentSettings(): ConnectionSettings = currentSettings
 
-    suspend fun saveConnection(settings: ConnectionSettings) {
+    suspend fun saveConnection(settings: ConnectionSettings, hostLabel: String? = null) {
         settingsStore.saveConnection(settings)
+        if (settings.host.isNotBlank()) {
+            settingsStore.upsertSavedHost(
+                SavedHost(
+                    name = hostLabel?.takeIf { it.isNotBlank() } ?: settings.host,
+                    host = settings.host.trim(),
+                    port = settings.restPort,
+                    deviceToken = settings.deviceToken.ifBlank { currentSettings.deviceToken },
+                )
+            )
+        }
+    }
+
+    suspend fun switchToSavedHost(saved: SavedHost) {
+        settingsStore.saveConnection(ConnectionSettings(host = saved.host, restPort = saved.port, wsPort = saved.port))
+        settingsStore.saveDeviceToken(saved.deviceToken)
+    }
+
+    suspend fun removeSavedHost(host: String, port: Int) {
+        settingsStore.removeSavedHost(host, port)
     }
 
     suspend fun saveSelectedModel(model: String) {

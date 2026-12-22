@@ -322,12 +322,58 @@ fun SettingsScreen(
                 Text("保存")
             }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "版本：v${de.xyourp.antigravitymobile.BuildConfig.VERSION_NAME} (Build ${de.xyourp.antigravitymobile.BuildConfig.VERSION_CODE})",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Spacer(Modifier.height(20.dp))
+
+            // In-app GitHub Releases updater
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("应用更新", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "当前版本：v${de.xyourp.antigravitymobile.BuildConfig.VERSION_NAME} (Build ${de.xyourp.antigravitymobile.BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = vm::checkForUpdate,
+                            enabled = state.updateState !is UpdateUiState.Checking && state.updateState !is UpdateUiState.Downloading,
+                        ) {
+                            Text(if (state.updateState is UpdateUiState.Checking) "检查中…" else "检查更新")
+                        }
+                    }
+
+                    when (val u = state.updateState) {
+                        is UpdateUiState.UpToDate -> ResultLine("当前已是最新版本（${u.latest}）", ok = true)
+                        is UpdateUiState.Error -> ResultLine(u.message, ok = false)
+                        is UpdateUiState.Downloading -> {
+                            Text("正在下载安装包… ${u.progress}%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        is UpdateUiState.Available -> {
+                            Text("发现新版本 ${u.info.versionTag}！", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            if (u.info.notes.isNotBlank()) {
+                                Text(u.info.notes.take(180), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Button(
+                                onClick = { vm.downloadAndInstallUpdate(ctx, u.info) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("一键下载并安装 ${u.info.versionTag}")
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+            }
         }
     }
 }

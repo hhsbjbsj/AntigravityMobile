@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +76,8 @@ import de.xyourp.antigravitymobile.ui.usage.formatCompactTokens
 fun ChatScreen(
     vm: ChatViewModel,
     dashboard: DashboardResponse? = null,
+    changedFileCount: Int = 0,
+    onOpenChanges: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -87,6 +90,8 @@ fun ChatScreen(
                 model = state.chat.model,
                 hideCot = state.hideCot,
                 hydrating = state.hydrating,
+                changedFileCount = changedFileCount,
+                onOpenChanges = onOpenChanges,
                 onLoadFullHistory = vm::loadFullHistory,
                 onToggleCot = vm::toggleCot,
                 onOpenConversations = vm::openConversations,
@@ -200,6 +205,8 @@ private fun ChatTopBar(
     model: String,
     hideCot: Boolean,
     hydrating: Boolean,
+    changedFileCount: Int,
+    onOpenChanges: () -> Unit,
     onLoadFullHistory: () -> Unit,
     onToggleCot: () -> Unit,
     onOpenConversations: () -> Unit,
@@ -215,6 +222,26 @@ private fun ChatTopBar(
                 if (model.isNotBlank()) {
                     Text(model, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (changedFileCount > 0) {
+                Surface(
+                    onClick = onOpenChanges,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(Icons.Filled.Code, "查看代码变更", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("$changedFileCount", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            } else {
+                IconButton(onClick = onOpenChanges) {
+                    Icon(Icons.Filled.Code, "查看代码变更", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             IconButton(onClick = onLoadFullHistory, enabled = !hydrating) {

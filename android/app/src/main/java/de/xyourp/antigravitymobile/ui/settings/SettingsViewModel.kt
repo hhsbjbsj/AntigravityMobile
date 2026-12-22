@@ -9,8 +9,10 @@ import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.data.ConnectionSettings
 import de.xyourp.antigravitymobile.net.ApiClient
+import de.xyourp.antigravitymobile.net.AppUpdater
 import de.xyourp.antigravitymobile.net.DiscoveredHost
 import de.xyourp.antigravitymobile.net.LanDiscovery
+import de.xyourp.antigravitymobile.net.ReleaseUpdateInfo
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -27,6 +29,15 @@ sealed interface TestResult {
     data object Testing : TestResult
     data class Success(val message: String) : TestResult
     data class Failure(val message: String) : TestResult
+}
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class UpToDate(val latest: String) : UpdateUiState
+    data class Available(val info: ReleaseUpdateInfo) : UpdateUiState
+    data class Downloading(val progress: Int) : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
 }
 
 data class SettingsUiState(
@@ -48,6 +59,7 @@ data class SettingsUiState(
     val keepAliveEnabled: Boolean = false,
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val discovering: Boolean = false,
+    val updateState: UpdateUiState = UpdateUiState.Idle,
 )
 
 class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
@@ -253,7 +265,41 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
     }
 
     fun connectFromDiscovered(host: DiscoveredHost, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
-        connectFromQr(host.toConnectUri(), onConnected = onConnected, onNeedsSettings = onNeedsSettings)
+        connectFromQr(host.toConnectUri(), onConnected = onConnected, onNeedsSettings = onNeedsSettings, hostLabel = host.hostname)
+    }
+
+    fun checkForUpdate() {
+        if (_state.value.updateState is UpdateUiState.Checking || _state.value.updateState is UpdateUiState.Downloading) return
+        _state.value = _state.value.copy(updateState = UpdateUiState.Checking)
+        viewModelScope.launch {
+            AppUpdater.checkLatest()
+                .onSuccess { info ->
+                    _state.value = _state.value.copy(
+                        updateState = if (info.hasUpdate) UpdateUiState.Available(info) else UpdateUiState.UpToDate(info.versionTag)
+                    )
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(updateState = UpdateUiState.Error(e.message ?: "检查更新失败"))
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context, info: ReleaseUpdateInfo) {
+        if (_state.value.updateState is UpdateUiState.Downloading) return
+        _state.value = _state.value.copy(updateState = UpdateUiState.Downloading(0))
+        viewModelScope.launch {
+            AppUpdater.downloadApk(context, info) { pct ->
+                _state.value = _state.value.copy(updateState = UpdateUiState.Downloading(pct))
+            }.onSuccess { apk ->
+                _state.value = _state.value.copy(updateState = UpdateUiState.Available(info))
+                runCatching { AppUpdater.launchInstaller(context, apk) }
+                    .onFailure { e ->
+                        _state.value = _state.value.copy(updateState = UpdateUiState.Error("无法调起系统安装器：${e.message}"))
+                    }
+            }.onFailure { e ->
+                _state.value = _state.value.copy(updateState = UpdateUiState.Error("下载失败：${e.message}"))
+            }
+        }
     }
 
     fun connectFromClipboard(context: Context, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
@@ -271,7 +317,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
      * Parse a scanned QR code, probe Tailscale & LAN candidates in parallel,
      * auto-pair if a 6-digit code is present, save connection, and jump straight into the app.
      */
-    fun connectFromQr(raw: String, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}) {
+    fun connectFromQr(raw: String, onConnected: () -> Unit, onNeedsSettings: () -> Unit = {}, hostLabel: String? = null) {
         val parsed = parseQrPayload(raw)
         if (parsed == null) {
             _state.value = _state.value.copy(
@@ -334,7 +380,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 if (err == null) pairedNow = true
             }
 
-            repo.saveConnection(chosen)
+            repo.saveConnection(chosen, hostLabel = hostLabel)
             repo.socket.reconnectNow()
 
             val viaLabel = if (chosen.host == parsed.tailscaleHost) "Tailscale" else "局域网"

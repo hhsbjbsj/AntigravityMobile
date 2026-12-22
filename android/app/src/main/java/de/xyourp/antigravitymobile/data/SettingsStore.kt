@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.xyourp.antigravitymobile.net.ApiClient
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "antigravity_settings")
 
@@ -28,6 +31,7 @@ class SettingsStore(private val context: Context) {
         val CURSOR_OFFSET_Y = floatPreferencesKey("cursor_offset_y")
         val IS_MOUSE_MODE = androidx.datastore.preferences.core.booleanPreferencesKey("is_mouse_mode")
         val KEEP_ALIVE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("keep_alive_enabled")
+        val SAVED_HOSTS = stringPreferencesKey("saved_hosts_json")
         val LAST_TAB = stringPreferencesKey("last_tab")
     }
 
@@ -48,6 +52,11 @@ class SettingsStore(private val context: Context) {
     val cursorOffsetY: Flow<Float> = context.dataStore.data.map { it[Keys.CURSOR_OFFSET_Y] ?: 0f }
     val isMouseMode: Flow<Boolean> = context.dataStore.data.map { it[Keys.IS_MOUSE_MODE] ?: false }
     val keepAliveEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.KEEP_ALIVE_ENABLED] ?: false }
+    val savedHosts: Flow<List<SavedHost>> = context.dataStore.data.map { p ->
+        val raw = p[Keys.SAVED_HOSTS].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else runCatching { ApiClient.json.decodeFromString<List<SavedHost>>(raw) }.getOrDefault(emptyList())
+    }
     /** The last tab the user was on, restored on next launch. Null until set. */
     val lastTab: Flow<String?> = context.dataStore.data.map { it[Keys.LAST_TAB] }
 
@@ -89,6 +98,27 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveKeepAliveEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_ALIVE_ENABLED] = enabled }
+    }
+
+    suspend fun upsertSavedHost(entry: SavedHost) {
+        val current = savedHosts.first().toMutableList()
+        val idx = current.indexOfFirst { it.host.equals(entry.host, ignoreCase = true) && it.port == entry.port }
+        val merged = if (idx >= 0) {
+            val prev = current[idx]
+            entry.copy(
+                name = entry.name.ifBlank { prev.name },
+                deviceToken = entry.deviceToken.ifBlank { prev.deviceToken },
+            )
+        } else {
+            entry.copy(name = entry.name.ifBlank { entry.host })
+        }
+        if (idx >= 0) current[idx] = merged else current.add(0, merged)
+        context.dataStore.edit { it[Keys.SAVED_HOSTS] = ApiClient.json.encodeToString(current.take(12)) }
+    }
+
+    suspend fun removeSavedHost(host: String, port: Int) {
+        val filtered = savedHosts.first().filterNot { it.host.equals(host, ignoreCase = true) && it.port == port }
+        context.dataStore.edit { it[Keys.SAVED_HOSTS] = ApiClient.json.encodeToString(filtered) }
     }
 
     suspend fun saveLastTab(tab: String) {

@@ -1,5 +1,15 @@
 package de.xyourp.antigravitymobile.data
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SavedHost(
+    val name: String,
+    val host: String,
+    val port: Int = 5000,
+    val deviceToken: String = "",
+)
+
 /**
  * User-configured connection to the Antigravity Mobile bridge.
  *

@@ -95,6 +95,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage/rust-helper/target/release" | Out-Null
 
           Copy-Item "start.bat" "$stage/"
+          Copy-Item "start-tray.bat" "$stage/"
           Copy-Item "package.json" "$stage/"
           Copy-Item "package-lock.json" "$stage/"
           Copy-Item "README.md" "$stage/"
@@ -168,11 +169,11 @@ jobs:
           - **💻 Windows 电脑端便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（已内置 \`desktop-helper.exe\` 双屏桌面助手与 \`start.bat\` 一键脚本，解压后双击 \`start.bat\` 即可自动安装 Node 依赖并启动整套服务）
 
           ### 核心特性
-          - 📊 **Antigrative 用量仪表盘**：对话底部常驻实时指标条（生成速率 TPS / Token 与缓存命中率 / 上下文占用 / 剩余配额），展开查看 12 周活动热力图、14 天冰山图（新增 vs 缓存读）、24 小时打孔卡、统一模型费用明细与 5h/周配额消耗预测
-          - 🔔 **可交互通知与 Android 16 实况胶囊**：后台常驻提醒，支持在通知栏直接点选智能体多选选项、审批同意/拒绝、微信式快捷打字回复（RemoteInput），并在 Android 16 上原生呈现状态栏实况胶囊
-          - 📷 **竖屏扫码一键连接**：电脑终端与 `http://localhost:5000/connect` 生成双通道二维码，手机扫一次自动识别 Tailscale / 局域网 IP 并自动配对
-          - 🖥️ **双屏全桌面控制**：支持主副屏一键切换、手机横屏沉浸全屏、长按震动拖拽窗口与一键手掌拖拽锁定
-          - 💬 **完整聊天记录直读**：100% 完整历史记录与对话切换（适配最新 Antigravity v2.42+）
+          - 📊 **Antigrative 用量仪表盘 + 桌面小组件**：对话底部常驻实时指标条（TPS / 缓存率 / 上下文 / 配额），展开查看 12 周热力图、14 天冰山图、24 小时打孔卡与统一模型费用明细；新增安卓 **4×2 桌面小组件**，无需打开 App 实时看配额
+          - 🔄 **应用内一键更新 + 多电脑主机切换 + 对话内 Diff 抽屉**：设置页一键检查并下载安装新版 APK；点击顶部标题秒切家里/公司多台电脑；对话页顶部一键查看当前工作区变更文件与红绿行级 Diff
+          - 🧩 **电脑端系统托盘无黑框模式 + PowerShell 一键安装**：双击 `start-tray.bat` 静默驻留右下角托盘（支持双击弹出扫码页、右键重启与开机自启），分享给朋友只需一行 PowerShell 安装命令
+          - 🔔 **可交互通知与 Android 16 实况胶囊**：后台常驻提醒，支持通知栏直接点选选项、审批同意/拒绝与微信式快捷打字回复（RemoteInput）
+          - 🔍 **局域网 1 键发现 + 扫码/粘贴链接连接 + 双屏沉浸操控**：同 Wi-Fi 自动发现电脑点击即连，双屏切换、横屏全屏与硬件级窗口拖拽全支持
           EOF
           )
 

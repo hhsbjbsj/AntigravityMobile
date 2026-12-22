@@ -4,12 +4,22 @@
 
 > 基于 [AvenalJ/AntigravityMobile](https://github.com/AvenalJ/AntigravityMobile) 与原生 Android / Rust 桌面助手分支持续增强，已完成最新 Antigravity 兼容性升级、多项核心缺陷修复与全端简体中文汉化。
 
-## 🚀 直接下载（推荐，免编译开箱即用）
+## 🚀 直接下载与一行安装（推荐，免编译开箱即用）
 
-前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 下载两个文件即可使用（无需安装 Rust 或 Android Studio）：
+**Windows 电脑端一行自动安装（自动下载最新版便携包 + 依赖 + 桌面托盘快捷方式 + 弹出高清扫码页）：**
 
-1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（已内置预编译 `desktop-helper.exe` 双屏桌面助手）→ 解压后双击 **`start.bat`**（需提前安装 [Node.js 18+](https://nodejs.org/)，首次运行会自动执行 `npm install`），终端将直接显示 **Tailscale IP / 本地局域网 IP** 与 **扫码连接二维码**（也可在电脑浏览器打开 `http://localhost:5000/connect` 查看高清二维码）。
-2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 点击 **「扫码一键连接」** 扫描电脑二维码（自动识别 Tailscale + 局域网双通道并自动配对），也可手动填入电脑 IP 与端口 `5000`。
+```powershell
+# 国内镜像加速（推荐）
+irm https://ghfast.top/https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install.ps1 | iex
+
+# GitHub 官方源
+irm https://raw.githubusercontent.com/hhsbjbsj/AntigravityMobile/main/scripts/install.ps1 | iex
+```
+
+或者前往 [**Releases 最新版本页**](https://github.com/hhsbjbsj/AntigravityMobile/releases/latest) 手动下载两个文件：
+
+1. **电脑端（Windows）**：下载 `AntigravityMobile-v*-Windows.zip`（内置预编译 `desktop-helper.exe` 双屏助手）→ 解压后双击 **`start-tray.bat`**（右下角系统托盘无黑框运行，支持开机自启）或 **`start.bat`**（控制台模式）。
+2. **手机端（Android）**：下载 `AntigravityMobile-v*-Android.apk` 安装到手机 → 同 Wi-Fi 下直接点 **「搜局域网电脑」** 一键连接，或点击 **「扫码一键连接」** / **「粘贴链接」**（以后新版本可在手机「设置 → 检查更新」直接应用内升级）。
 
 <p align="center">
   <img src="screenshots/screenshot.png" width="620" alt="管理后台界面" style="border:1px solid #30363d;border-radius:8px;" />

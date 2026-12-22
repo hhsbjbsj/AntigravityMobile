@@ -59,8 +59,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.xyourp.antigravitymobile.data.AppRepository
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import de.xyourp.antigravitymobile.ui.chat.ChatScreen
 import de.xyourp.antigravitymobile.ui.chat.ChatViewModel
+import de.xyourp.antigravitymobile.ui.chat.SessionChangesSheet
 import de.xyourp.antigravitymobile.ui.files.FilesScreen
 import de.xyourp.antigravitymobile.ui.files.FilesViewModel
 import de.xyourp.antigravitymobile.ui.git.BranchPickerSheet
@@ -97,6 +100,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val isMouseMode by screenVm.isMouseMode.collectAsStateWithLifecycle()
     val monitors by screenVm.monitors.collectAsStateWithLifecycle()
     val activeMonitor by screenVm.activeMonitor.collectAsStateWithLifecycle()
+    val savedHosts by repo.savedHosts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeConn by repo.settings.collectAsStateWithLifecycle(initialValue = de.xyourp.antigravitymobile.data.ConnectionSettings())
+    val scope = rememberCoroutineScope()
     var screenFullscreen by remember { mutableStateOf(false) }
 
     var tab by remember { mutableStateOf(Tab.Chat) }
@@ -114,6 +120,8 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     var showIdePicker by remember { mutableStateOf(false) }
     var showConvPicker by remember { mutableStateOf(false) }
     var showUsageSheet by remember { mutableStateOf(false) }
+    var showHostSheet by remember { mutableStateOf(false) }
+    var showChangesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(tab) {
         screenVm.setActive(tab == Tab.Screen)
@@ -152,13 +160,22 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
             if (!isImmersiveScreen) {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                session.workspaceName ?: "Antigravity",
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Column(Modifier.clickable { showHostSheet = true }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    session.workspaceName ?: "Antigravity",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 150.dp),
+                                )
+                                Icon(
+                                    Icons.Filled.UnfoldMore,
+                                    "切换电脑主机",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             AgentStatusLabel(session.agentStatus)
                         }
                     },
@@ -198,6 +215,11 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                 Tab.Chat -> ChatScreen(
                     vm = chatVm,
                     dashboard = session.dashboard,
+                    changedFileCount = git.status.files.size,
+                    onOpenChanges = {
+                        gitVm.refresh()
+                        showChangesSheet = true
+                    },
                     onOpenDashboard = {
                         sessionVm.loadQuota()
                         sessionVm.loadDashboard()
@@ -326,6 +348,39 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                 sessionVm.loadDashboard(force = true)
             },
             onDismiss = { showUsageSheet = false },
+        )
+    }
+
+    if (showHostSheet) {
+        HostPickerSheet(
+            hosts = savedHosts,
+            currentHost = activeConn.host,
+            currentPort = activeConn.restPort,
+            onSelect = { chosen ->
+                showHostSheet = false
+                scope.launch { repo.switchToSavedHost(chosen) }
+            },
+            onRemove = { item ->
+                scope.launch { repo.removeSavedHost(item.host, item.port) }
+            },
+            onAddNew = {
+                showHostSheet = false
+                onOpenSettings()
+            },
+            onDismiss = { showHostSheet = false },
+        )
+    }
+
+    if (showChangesSheet) {
+        SessionChangesSheet(
+            files = git.status.files,
+            branch = git.status.branch,
+            onRefresh = { gitVm.refresh() },
+            onLoadDiff = { file ->
+                val staged = file.x != "." && file.x != "?" && file.y == "."
+                repo.api.gitDiff(file.path, staged).diff.orEmpty()
+            },
+            onDismiss = { showChangesSheet = false },
         )
     }
 }
