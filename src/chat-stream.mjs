@@ -12,6 +12,7 @@ import * as TelegramBot from './telegram-bot.mjs';
 import * as Config from './config.mjs';
 import { clickElementByXPath, getPreferredWorkspace, candidatePorts } from './cdp-client.mjs';
 import { extractStructured, extractConversations, switchConversation, newConversation, hydrateFullHistory } from './antigravity-dom.mjs';
+import * as TranscriptReader from './transcript-reader.mjs';
 
 // Notification state tracker (avoids duplicate alerts)
 let lastNotifState = { inputNeeded: false, error: false, dialogError: false };
@@ -45,8 +46,124 @@ let reconnecting = false;
 const MAX_CACHED_CONVOS = 30;
 const conversationCache = new Map(); // convId -> { messages, model, title, hydrated, updatedAt }
 let lastActiveConvId = null;
+let selectedConversationId = null; // explicitly chosen conversation from mobile or detected on desktop
+let lastObservedDomConvId = null;
 let pendingSwitch = null; // { id, at }
 let lastNewConvoAt = 0;
+
+/**
+ * Fuse authoritative 100%-complete local transcript.jsonl history with live CDP DOM
+ * (preserving live working spinner, clickable action buttons/xpaths, ask-prompts, and artifacts).
+ */
+function fuseDomWithTranscript(domModel) {
+    const isFreshNewConvo = Date.now() - lastNewConvoAt < 6000;
+    const domConvId = domModel?.conversationId || null;
+
+    // Track desktop-side conversation switches automatically (unless mobile just initiated a switch)
+    const switchInFlight = pendingSwitch && (Date.now() - pendingSwitch.at < 8000);
+    if (domConvId && domConvId !== lastObservedDomConvId) {
+        lastObservedDomConvId = domConvId;
+        if (!switchInFlight || domConvId === pendingSwitch.id) {
+            selectedConversationId = domConvId;
+            if (pendingSwitch && domConvId === pendingSwitch.id) pendingSwitch = null;
+        }
+    }
+
+    if (isFreshNewConvo && (!domModel?.messages || domModel.messages.length === 0)) {
+        return domModel;
+    }
+
+    // 1. Resolve matching local transcript
+    let transcript = null;
+    if (switchInFlight && pendingSwitch?.id) {
+        transcript = TranscriptReader.readTranscriptById(pendingSwitch.id);
+    }
+    if (!transcript && domConvId) {
+        transcript = TranscriptReader.readTranscriptById(domConvId);
+    }
+    if (!transcript && domModel?.messages?.length > 0) {
+        transcript = TranscriptReader.matchTranscriptFromDom(domModel);
+        if (transcript) {
+            selectedConversationId = transcript.conversationId;
+        }
+    }
+    if (!transcript && selectedConversationId) {
+        transcript = TranscriptReader.readTranscriptById(selectedConversationId);
+    }
+    if (!transcript && (!domModel || !domModel.messages || domModel.messages.length === 0)) {
+        const recent = TranscriptReader.listLocalConversations(1);
+        if (recent.length > 0) {
+            transcript = TranscriptReader.readTranscriptById(recent[0].id);
+            if (transcript) selectedConversationId = transcript.conversationId;
+        }
+    }
+
+    // If no local transcript exists (e.g. legacy 1.x or unsaved draft), fall back to DOM + cache
+    if (!transcript || !transcript.messages || transcript.messages.length === 0) {
+        return domModel ? mergeWithCache(domModel) : null;
+    }
+
+    // 2. Clone full transcript messages and overlay live CDP state when viewing the same conversation
+    const messages = transcript.messages.map(m => ({ ...m }));
+    const sameAsDom = Boolean(domModel?.found && (!domConvId || domConvId === transcript.conversationId));
+    const norm = (s) => String(s || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+
+    if (sameAsDom && Array.isArray(domModel.messages) && domModel.messages.length > 0) {
+        const domTail = domModel.messages[domModel.messages.length - 1];
+        const trTail = messages[messages.length - 1];
+
+        if (domTail.role === 'user') {
+            const domNorm = norm(domTail.text);
+            const trNorm = trTail?.role === 'user' ? norm(trTail.text) : '';
+            if (domNorm && domNorm !== trNorm && !trNorm.includes(domNorm.slice(0, 40))) {
+                messages.push(domTail);
+            }
+        } else if (domTail.role === 'agent') {
+            if (trTail && trTail.role === 'agent') {
+                // Overlay live working indicator, clickable action buttons (with real xpaths!), and changes
+                trTail.working = Boolean(domTail.working);
+                if (domTail.worked) trTail.worked = domTail.worked;
+                if (domTail.actions?.length) trTail.actions = domTail.actions;
+                if (domTail.changes) trTail.changes = domTail.changes;
+                // If agent is actively streaming text not yet flushed to transcript.jsonl, show the newer tail
+                if (domTail.working && domTail.text) {
+                    const domPlain = norm(domTail.text);
+                    const trPlain = norm(trTail.text);
+                    if (domPlain.length > 10 && !trPlain.includes(domPlain.slice(-40))) {
+                        trTail.text = trTail.text ? `${trTail.text}\n${domTail.text}` : domTail.text;
+                    }
+                }
+            } else {
+                // Transcript ends with user message, agent just started replying in DOM
+                messages.push(domTail);
+            }
+        }
+    }
+
+    const fused = {
+        found: true,
+        hydrated: true,
+        hasEarlier: false,
+        source: sameAsDom ? 'transcript+cdp' : 'transcript',
+        version: domModel?.version || '2.42',
+        conversationId: transcript.conversationId,
+        title: (sameAsDom && domModel?.title) ? domModel.title : transcript.title,
+        model: (sameAsDom && domModel?.model) ? domModel.model : transcript.model,
+        messages,
+        prompt: sameAsDom ? (domModel?.prompt || null) : null,
+        artifact: sameAsDom ? (domModel?.artifact || null) : null,
+    };
+
+    lastActiveConvId = fused.conversationId;
+    saveToCache(fused.conversationId, {
+        messages: fused.messages,
+        model: fused.model,
+        title: fused.title,
+        hydrated: true,
+        updatedAt: Date.now(),
+    });
+    return fused;
+}
 
 function msgFingerprint(m) {
     const plain = (m?.text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
@@ -1115,29 +1232,31 @@ export async function startChatStream(updateCallback, pollMs = 2000) {
                     }
                 }
                 if (rawModel && rawModel.found) {
-                    const model = mergeWithCache(rawModel);
-                    const hash = hashString(JSON.stringify({
-                        c: model.conversationId,
-                        n: model.messages.length,
-                        m: model.messages.map(x => [x.role, (x.text || '').length, x.worked, x.working, (x.actions || []).length]),
-                        p: model.prompt?.question || '',
-                        a: model.artifact?.title || ''
-                    }));
-                    if (hash !== lastHash) {
-                        lastHash = hash;
-                        if (onChatUpdate) {
-                            const htmlSummary = model.messages.map(m =>
-                                m.role === 'user' ? `<p>User: ${m.text}</p>` : `<div>${m.worked || ''} ${m.text || ''}</div>`
-                            ).join('\n');
-                            onChatUpdate({
-                                conversationId: model.conversationId,
-                                messageCount: model.messages.length,
-                                messages: model.messages,
-                                html: htmlSummary,
-                            });
+                    const model = fuseDomWithTranscript(rawModel);
+                    if (model && model.found) {
+                        const hash = hashString(JSON.stringify({
+                            c: model.conversationId,
+                            n: model.messages.length,
+                            m: model.messages.slice(-4).map(x => [x.role, (x.text || '').length, x.worked, x.working, (x.actions || []).length]),
+                            p: model.prompt?.question || '',
+                            a: model.artifact?.title || ''
+                        }));
+                        if (hash !== lastHash) {
+                            lastHash = hash;
+                            if (onChatUpdate) {
+                                const htmlSummary = model.messages.slice(-12).map(m =>
+                                    m.role === 'user' ? `<p>User: ${m.text}</p>` : `<div>${m.worked || ''} ${m.text || ''}</div>`
+                                ).join('\n');
+                                onChatUpdate({
+                                    conversationId: model.conversationId,
+                                    messageCount: model.messages.length,
+                                    messages: model.messages,
+                                    html: htmlSummary,
+                                });
+                            }
                         }
+                        checkAndNotifyStructured(model);
                     }
-                    checkAndNotifyStructured(model);
                 }
             } catch (e) { }
         } else {
@@ -1247,10 +1366,15 @@ export async function getStructuredSnapshot({ full = false } = {}) {
         const found = await findStructuredContext(cdp);
         if (!found) return null;
         if (full) {
+            // Prefer authoritative local transcript first; only scroll-sweep DOM if no transcript exists
+            const fused = fuseDomWithTranscript(found.model);
+            if (fused && fused.source?.startsWith('transcript') && fused.messages.length > 0) {
+                return fused;
+            }
             const hydrated = await hydrateFullHistory(cdp, found.contextId);
-            if (hydrated && hydrated.found) return mergeWithCache(hydrated);
+            if (hydrated && hydrated.found) return fuseDomWithTranscript(hydrated);
         }
-        return mergeWithCache(found.model);
+        return fuseDomWithTranscript(found.model);
     };
 
     // Reuse active stream connection if open
@@ -1259,14 +1383,13 @@ export async function getStructuredSnapshot({ full = false } = {}) {
         if (model && (model.messages?.length > 0 || model.prompt || model.artifact)) {
             return model;
         }
-        // If active connection returned empty, fall through to check if another window has the chat
         if (model && model.found) {
             const targets = await findTargets();
             if (targets.length <= 1) return model;
         }
     }
 
-    // Scan targets and pick the best (never let an empty Launchpad window shadow the real chat)
+    // Scan targets and pick the best
     const targets = await findTargets();
     let bestModel = null;
     let bestScore = -1;
@@ -1282,6 +1405,12 @@ export async function getStructuredSnapshot({ full = false } = {}) {
             }
             if (score >= 100) break;
         } catch (e) { /* try next target */ }
+    }
+
+    // Even if CDP is temporarily unreachable or empty, serve the complete local transcript!
+    if (!bestModel || bestModel.messages?.length === 0) {
+        const fallback = fuseDomWithTranscript(bestModel);
+        if (fallback && fallback.found) return fallback;
     }
     return bestModel;
 }
@@ -1316,97 +1445,100 @@ async function findConversationsContext(cdp) {
 
 /**
  * List conversations (chat history) for the picker.
+ * Merges live CDP sidebar entries with ALL local brain/ transcripts so older
+ * conversations scrolled out of the sidebar are still listed and selectable.
  */
 export async function getConversations() {
+    let cdpConv = null;
     if (connection && connection.isOpen()) {
         const found = await findConversationsContext(connection);
-        if (found) return found.conv;
+        if (found) cdpConv = found.conv;
     }
-    const targets = await findTargets();
-    for (const target of targets) {
-        try {
-            const cdp = await connectCDP(target.webSocketDebuggerUrl);
-            const found = await findConversationsContext(cdp);
-            try { cdp.ws.close(); } catch {}
-            if (found) return found.conv;
-        } catch (e) { /* next */ }
+    if (!cdpConv) {
+        const targets = await findTargets();
+        for (const target of targets) {
+            try {
+                const cdp = await connectCDP(target.webSocketDebuggerUrl);
+                const found = await findConversationsContext(cdp);
+                try { cdp.ws.close(); } catch {}
+                if (found) { cdpConv = found.conv; break; }
+            } catch (e) { /* next */ }
+        }
     }
-    return null;
+
+    const localConvos = TranscriptReader.listLocalConversations(60);
+    const activeId = selectedConversationId || cdpConv?.activeId || lastActiveConvId || localConvos[0]?.id || null;
+    const byId = new Map();
+
+    // First add CDP sidebar items (they carry Antigravity's auto-generated concise titles)
+    if (cdpConv?.conversations) {
+        for (const c of cdpConv.conversations) {
+            if (!c.id) continue;
+            byId.set(c.id, { id: c.id, title: c.title, active: c.id === activeId });
+        }
+    }
+    // Merge all local transcripts so every saved conversation is accessible
+    for (const lc of localConvos) {
+        if (byId.has(lc.id)) {
+            const existing = byId.get(lc.id);
+            existing.active = lc.id === activeId;
+        } else {
+            byId.set(lc.id, { id: lc.id, title: lc.title, active: lc.id === activeId });
+        }
+    }
+
+    const conversations = [...byId.values()];
+    if (conversations.length === 0) return cdpConv;
+    return { found: true, activeId, conversations };
 }
 
 /**
- * Switch the IDE to a conversation by id, wait for Antigravity to hydrate the
- * new conversation DOM (so the client doesn't immediately read an empty list),
- * and auto-hydrate earlier virtualized turns if needed.
+ * Switch the IDE to a conversation by id, AND immediately bind selectedConversationId
+ * so local transcript history loads instantaneously without ever blanking out!
  */
 export async function switchToConversation(id) {
+    selectedConversationId = id;
     pendingSwitch = { id, at: Date.now() };
     lastHash = null;
 
+    // Preload complete local transcript immediately if present
+    const localTranscript = TranscriptReader.readTranscriptById(id);
+
     const doSwitch = async (cdp) => {
         const found = await findConversationsContext(cdp);
-        if (!found) return { ok: false };
+        if (!found) return false;
         const ok = await switchConversation(cdp, found.contextId, id);
-        if (!ok) return { ok: false };
-
-        // Wait up to ~2.5s for React to switch routes and mount the selected conversation
-        let settled = null;
-        for (let i = 0; i < 10; i++) {
-            await new Promise(r => setTimeout(r, 250));
-            const s = await findStructuredContext(cdp);
-            if (s && s.model && s.model.found) {
-                const idMatched = !s.model.conversationId || s.model.conversationId === id;
-                if (idMatched && s.model.messages.length > 0) {
-                    settled = s;
-                    break;
-                }
-            }
-        }
-
-        // If the switched conversation has earlier virtualized turns and isn't cached as hydrated yet,
-        // hydrate full history automatically so the user immediately sees the full chat!
-        if (settled) {
-            const cached = conversationCache.get(id);
-            if (settled.model.hasEarlier && !cached?.hydrated) {
-                const full = await hydrateFullHistory(cdp, settled.contextId);
-                if (full && full.found) {
-                    mergeWithCache(full);
-                } else {
-                    mergeWithCache(settled.model);
-                }
-            } else {
-                mergeWithCache(settled.model);
-            }
-        }
-        return { ok: true };
+        if (!ok) return false;
+        // Brief settle wait so Antigravity updates the desktop view
+        await new Promise(r => setTimeout(r, 350));
+        return true;
     };
 
+    let cdpSwitched = false;
     if (connection && connection.isOpen()) {
-        const res = await doSwitch(connection);
-        if (res.ok) {
-            const latest = conversationCache.get(id);
-            if (latest && onChatUpdate) {
-                onChatUpdate({ conversationId: id, messageCount: latest.messages.length, messages: latest.messages });
-            }
-            return true;
+        cdpSwitched = await doSwitch(connection);
+    }
+    if (!cdpSwitched) {
+        const targets = await findTargets();
+        for (const target of targets) {
+            try {
+                const cdp = await connectCDP(target.webSocketDebuggerUrl);
+                cdpSwitched = await doSwitch(cdp);
+                try { cdp.ws.close(); } catch {}
+                if (cdpSwitched) break;
+            } catch (e) { /* next */ }
         }
     }
-    const targets = await findTargets();
-    for (const target of targets) {
-        try {
-            const cdp = await connectCDP(target.webSocketDebuggerUrl);
-            const res = await doSwitch(cdp);
-            try { cdp.ws.close(); } catch {}
-            if (res.ok) {
-                const latest = conversationCache.get(id);
-                if (latest && onChatUpdate) {
-                    onChatUpdate({ conversationId: id, messageCount: latest.messages.length, messages: latest.messages });
-                }
-                return true;
-            }
-        } catch (e) { /* next */ }
+
+    if (localTranscript?.found && onChatUpdate) {
+        onChatUpdate({
+            conversationId: id,
+            messageCount: localTranscript.messages.length,
+            messages: localTranscript.messages,
+        });
     }
-    return false;
+
+    return cdpSwitched || Boolean(localTranscript?.found);
 }
 
 /**
@@ -1414,6 +1546,7 @@ export async function switchToConversation(id) {
  */
 export async function startNewConversation() {
     lastNewConvoAt = Date.now();
+    selectedConversationId = null;
     pendingSwitch = null;
     lastHash = null;
 

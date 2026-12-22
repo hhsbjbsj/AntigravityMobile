@@ -1729,10 +1729,10 @@ app.post('/api/chat/answer', async (req, res) => {
 app.post('/api/chat/start', async (req, res) => {
     try {
         const result = await ChatStream.startChatStream((chat) => {
-            // Broadcast chat updates to WebSocket clients
+            // Broadcast lightweight chat_update trigger to WebSocket clients
             broadcast('chat_update', {
+                conversationId: chat.conversationId,
                 messageCount: chat.messageCount,
-                messages: chat.messages,
                 timestamp: new Date().toISOString()
             });
         }, 2000);
@@ -1782,11 +1782,16 @@ app.get('/api/quota/status', async (req, res) => {
 // weekly-usage fields beyond the per-model quotaInfo we currently parse.
 app.get('/api/quota/raw', localhostOnly, async (req, res) => {
     try {
-        await QuotaService.getQuota(); // ensure a fresh fetch populated the cache
-        res.json(QuotaService.getRawUserStatus() || { error: 'No data yet' });
+        await QuotaService.getQuota({ force: true });
+        res.json(QuotaService.getRawUserStatus() || { error: 'No data yet', diag: QuotaService.getDiagnostics() });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
+});
+
+// Quota discovery diagnostics (localhost only)
+app.get('/api/quota/diag', localhostOnly, (req, res) => {
+    res.json(QuotaService.getDiagnostics());
 });
 
 // ============================================================================
@@ -2978,8 +2983,8 @@ async function startServer() {
                 try {
                     const result = await ChatStream.startChatStream((chat) => {
                         broadcast('chat_update', {
+                            conversationId: chat.conversationId,
                             messageCount: chat.messageCount,
-                            messages: chat.messages,
                             timestamp: new Date().toISOString()
                         });
                         // Feed chat updates to supervisor
@@ -2997,6 +3002,9 @@ async function startServer() {
             emitEvent('info', '对话流：多次重试后仍未检测到 CDP 连接');
         };
         setTimeout(() => startChatStreamWithRetry(), 3000);
+
+        // Background warm-up & periodic refresh for model quota (instant response for mobile)
+        QuotaService.startBackgroundRefresh(45000);
 
         emitEvent('success', `HTTP 服务已启动，监听端口 ${HTTP_PORT}`);
     });
