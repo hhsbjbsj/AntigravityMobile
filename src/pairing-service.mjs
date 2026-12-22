@@ -88,12 +88,16 @@ export function rotateCode() {
     return state.code;
 }
 
+export function isAuthorized(token) {
+    return isPaired(token) || process.env.MOBILE_SKIP_AUTH_PROMPT === '1' || !state.code;
+}
+
 /**
  * Express middleware: require a valid device token (header `x-device-token`).
  * Applied to input-injection routes so only paired devices can drive the PC.
  */
 export function requirePaired(req, res, next) {
     const token = req.get('x-device-token') || req.body?.token;
-    if (isPaired(token) || process.env.MOBILE_SKIP_AUTH_PROMPT === '1' || !state.code) return next();
+    if (isAuthorized(token)) return next();
     res.status(403).json({ error: 'pairing_required' });
 }
