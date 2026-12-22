@@ -181,6 +181,10 @@ function buildSharedHelpers(sel) {
         if (t === 'br' || t === 'hr') return '<' + t + '>';
         let attrs = '';
         if (t === 'a' && node.getAttribute('href')) attrs = ' href="' + node.getAttribute('href').replace(/"/g, '&quot;') + '" target="_blank" rel="noreferrer"';
+        if (t === 'code') {
+            const cls = (node.getAttribute('class') || '').match(/language-[a-zA-Z0-9_+#-]+/);
+            if (cls) attrs = ' class="' + cls[0] + '"';
+        }
         if (t === 'input' && node.type === 'checkbox') return '<input type="checkbox" disabled' + (node.checked ? ' checked' : '') + '>';
         if (t === 'img') {
             const src = node.getAttribute('src') || '';

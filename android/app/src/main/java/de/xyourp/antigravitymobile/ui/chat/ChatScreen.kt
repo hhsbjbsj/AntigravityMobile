@@ -1,7 +1,5 @@
 package de.xyourp.antigravitymobile.ui.chat
 
-import android.text.method.LinkMovementMethod
-import android.widget.TextView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +36,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,14 +57,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.text.HtmlCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.xyourp.antigravitymobile.net.ActionButton
 import de.xyourp.antigravitymobile.net.Artifact
@@ -342,8 +338,8 @@ private fun ChatBody(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (state.chat.hasEarlier && msgs.isNotEmpty()) {
             item(key = "load-earlier") {
@@ -394,21 +390,25 @@ private fun UserBubble(text: String) {
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
+            shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
+            modifier = Modifier.widthIn(max = 310.dp),
         ) {
-            Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text,
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 21.5.sp),
+            )
         }
     }
 }
 
 @Composable
 private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (String, String) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (msg.worked.isNotBlank() || msg.activity.isNotEmpty()) {
             WorkedPill(msg, hideCot)
         }
-        if (msg.text.isNotBlank()) ProseHtml(msg.text)
+        if (msg.text.isNotBlank()) RichMessageView(msg.text)
         msg.changes?.let { ChangesRow(it.summary, it.add, it.del) }
         if (msg.actions.isNotEmpty()) ActionBar(msg.actions, onAction)
     }
@@ -416,42 +416,58 @@ private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (St
 
 @Composable
 private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
+    var expanded by remember(hideCot) { mutableStateOf(!hideCot && msg.working) }
+    val hasSteps = msg.activity.isNotEmpty()
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        onClick = { if (hasSteps) expanded = !expanded },
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (msg.working) {
                     CircularProgressIndicator(
                         Modifier.size(13.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary,
                     )
                 } else {
-                    Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     msg.worked.ifBlank { if (msg.working) "处理中…" else "已完成" },
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
+                if (hasSteps) {
+                    Icon(
+                        if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (expanded) "收起步骤" else "展开步骤",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
-            if (!hideCot && msg.activity.isNotEmpty()) {
+            if (expanded && hasSteps) {
                 Spacer(Modifier.size(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     msg.activity.forEach { step ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.Top) {
                             Box(
-                                Modifier.size(5.dp).background(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                    RoundedCornerShape(50),
-                                )
+                                Modifier
+                                    .padding(top = 6.dp)
+                                    .size(4.5.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                        RoundedCornerShape(50),
+                                    )
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 step.text,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -462,28 +478,6 @@ private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
             }
         }
     }
-}
-
-/** Render the agent's whitelisted-HTML prose in a native TextView (no WebView). */
-@Composable
-private fun ProseHtml(html: String) {
-    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-    val linkColor = MaterialTheme.colorScheme.primary.toArgb()
-    AndroidView(
-        modifier = Modifier.fillMaxWidth(),
-        factory = { ctx ->
-            TextView(ctx).apply {
-                movementMethod = LinkMovementMethod.getInstance()
-                textSize = 15f
-                setLineSpacing(0f, 1.25f)
-            }
-        },
-        update = { tv ->
-            tv.setTextColor(textColor)
-            tv.setLinkTextColor(linkColor)
-            tv.text = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT)
-        },
-    )
 }
 
 @Composable
