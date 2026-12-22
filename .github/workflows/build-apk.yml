@@ -88,6 +88,8 @@ jobs:
 
       - name: Build desktop-helper.exe (Release)
         working-directory: rust-helper
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release
 
       - name: Assemble Clean Windows Portable Bundle
@@ -117,19 +119,19 @@ jobs:
             "   - 如需外网/异地远程连接，电脑与手机各安装一个 Tailscale（https://tailscale.com/）",
             "",
             "2. 启动电脑端：",
-            "   - 将本压缩包解压到任意文件夹（不要直接在压缩包内运行）",
-            "   - 双击运行 start.bat",
-            "   - 首次运行会自动安装 Node 依赖，并拉起双屏桌面助手 desktop-helper.exe 与端口 5000 桥接服务",
-            "   - 控制台会显示本机的「局域网访问 IP」和「Tailscale 访问 IP」",
+            "   - 请务必先将本压缩包【全部解压】到不含特殊符号的文件夹（不要直接在压缩包里双击）",
+            "   - 推荐双击运行 start-tray.bat（右下角托盘无黑框运行），或双击 start.bat（控制台模式）",
+            "   - 弹出 Windows 管理员权限确认框时请点「是」，这样才能远程点击与拖拽游戏启动器/任务管理器等高权限窗口",
+            "   - 首次运行会自动安装 Node 依赖，并拉起预编译双屏桌面助手 desktop-helper.exe 与端口 5000 桥接服务",
             "",
             "3. 连接手机端：",
             "   - 在安卓手机安装 AntigravityMobile-v$ver-Android.apk",
-            "   - 打开 App -> 右上角「设置」-> 填入电脑 IP（局域网或 Tailscale IP），端口 5000 -> 测试连接 -> 保存",
+            "   - 同 Wi-Fi 下直接点「搜局域网电脑」，或右键托盘图标打开扫码页用 App「扫码一键连接」",
             "",
-            "4. 常用技巧：",
-            "   - 屏幕页支持：主副双屏一键切换、横屏沉浸全屏、长按标题栏震动后直接拖拽窗口、一键手掌拖拽锁定",
-            "   - 对话页支持：完整历史聊天记录、切换历史对话、发送消息、审批操作",
-            "   - 顶部柱状图可随时查看当前模型配额剩余"
+            "4. 如果屏幕页只能看不能点：",
+            "   - 检查电脑任务管理器中 desktop-helper.exe 是否在运行（若被杀毒软件/Windows Defender 拦截，请在安全中心恢复并加入信任）",
+            "   - 确认是通过根目录的 start-tray.bat 或 start.bat 启动（不要单独只运行 node src/http-server.mjs）",
+            "   - 若仅部分高权限窗口点不动，右键右下角托盘图标选「提权为管理员模式」即可"
           ) -join "`r`n"
           [System.IO.File]::WriteAllText("$PWD/$stage/使用说明.txt", $guide, (New-Object System.Text.UTF8Encoding($false)))
 

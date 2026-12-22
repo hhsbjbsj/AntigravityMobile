@@ -39,9 +39,19 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _activeMonitor = MutableStateFlow(0)
     val activeMonitor: StateFlow<Int> = _activeMonitor.asStateFlow()
 
+    /** True if desktop-helper.exe is connected for whole-desktop capture + native input. */
+    private val _helperConnected = MutableStateFlow<Boolean?>(null)
+    val helperConnected: StateFlow<Boolean?> = _helperConnected.asStateFlow()
+
     /** True if desktop-helper.exe is elevated (Administrator); false if standard user (UIPI blocks admin windows). */
     private val _helperElevated = MutableStateFlow<Boolean?>(null)
     val helperElevated: StateFlow<Boolean?> = _helperElevated.asStateFlow()
+
+    /** True if this phone is authorized to inject remote mouse/keyboard input. */
+    private val _inputAuthorized = MutableStateFlow<Boolean?>(null)
+    val inputAuthorized: StateFlow<Boolean?> = _inputAuthorized.asStateFlow()
+
+    @Volatile private var lastAuthWarnMs: Long = 0L
 
     private val _active = MutableStateFlow(false)
 
@@ -65,8 +75,16 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
 
         repo.socket.events.onEach { msg ->
-            if (msg.event == "monitors_changed") {
-                loadMonitors()
+            when (msg.event) {
+                "monitors_changed" -> loadMonitors()
+                "input_rejected" -> {
+                    _inputAuthorized.value = false
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastAuthWarnMs > 4000L) {
+                        lastAuthWarnMs = now
+                        _errors.tryEmit("当前未配对，无法操控屏幕：请到「设置」扫码或输入电脑 6 位配对码")
+                    }
+                }
             }
         }.launchIn(viewModelScope)
 
@@ -99,8 +117,14 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                     _monitors.value = resp.monitors
                 }
                 _activeMonitor.value = resp.activeMonitor
+                _helperConnected.value = resp.connected
+                if (resp.authorized != null) {
+                    _inputAuthorized.value = resp.authorized
+                }
                 if (resp.connected && resp.elevated != null) {
                     _helperElevated.value = resp.elevated
+                } else if (!resp.connected) {
+                    _helperElevated.value = null
                 }
             }
         }
@@ -227,10 +251,20 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         return runCatching { block() }.isSuccess
     }
 
-    /** Fire-and-forget for non-critical input (mouse moves etc.); failures are ignored. */
+    /** Fire-and-forget for non-critical input, but ALWAYS surface pairing/403 errors so screen never fails silently. */
     private fun input(block: suspend () -> Unit) {
         viewModelScope.launch {
-            runCatching { block() }
+            runCatching { block() }.onFailure { err ->
+                val msg = err.message.orEmpty()
+                if (msg.contains("403") || msg.contains("pairing_required", ignoreCase = true)) {
+                    _inputAuthorized.value = false
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastAuthWarnMs > 4000L) {
+                        lastAuthWarnMs = now
+                        _errors.tryEmit("当前未配对，无法操控屏幕：请到「设置」扫码或输入电脑 6 位配对码")
+                    }
+                }
+            }
         }
     }
 

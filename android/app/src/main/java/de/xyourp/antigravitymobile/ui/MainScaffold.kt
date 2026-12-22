@@ -101,7 +101,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val isMouseMode by screenVm.isMouseMode.collectAsStateWithLifecycle()
     val monitors by screenVm.monitors.collectAsStateWithLifecycle()
     val activeMonitor by screenVm.activeMonitor.collectAsStateWithLifecycle()
+    val helperConnected by screenVm.helperConnected.collectAsStateWithLifecycle()
     val helperElevated by screenVm.helperElevated.collectAsStateWithLifecycle()
+    val inputAuthorized by screenVm.inputAuthorized.collectAsStateWithLifecycle()
     val savedHosts by repo.savedHosts.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeConn by repo.settings.collectAsStateWithLifecycle(initialValue = de.xyourp.antigravitymobile.data.ConnectionSettings())
     val scope = rememberCoroutineScope()
@@ -280,7 +282,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     isMouseMode = isMouseMode,
                     monitors = monitors,
                     activeMonitor = activeMonitor,
+                    helperConnected = helperConnected,
                     helperElevated = helperElevated,
+                    inputAuthorized = inputAuthorized,
                     isFullscreen = screenFullscreen,
                     onSelectMonitor = { screenVm.selectMonitor(it) },
                     onToggleFullscreen = { screenFullscreen = !screenFullscreen },

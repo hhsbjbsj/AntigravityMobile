@@ -106,7 +106,9 @@ fun ScreenScreen(
     isMouseMode: Boolean,
     monitors: List<MonitorInfo>,
     activeMonitor: Int,
+    helperConnected: Boolean? = null,
     helperElevated: Boolean? = null,
+    inputAuthorized: Boolean? = null,
     isFullscreen: Boolean,
     onSelectMonitor: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -737,6 +739,37 @@ fun ScreenScreen(
                         text = if (isDragging) "拖拽中…" else if (inputMode == InputMode.Mouse) "左键已按住 · 滑动拖拽" else "拖拽已就绪 · 滑动拖拽",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            } else if (!isFullscreen && inputAuthorized == false) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xD9B91C1C),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "仅预览（未配对）· 请在设置扫码或输入6位配对码解锁操控",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            } else if (!isFullscreen && helperConnected == false && !dismissElevationHint) {
+                Surface(
+                    onClick = { dismissElevationHint = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xD9B45309),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "仅窗口预览 · 桌面助手未运行（请用 start-tray.bat 启动）×",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
             } else if (!isFullscreen && helperElevated == false && !dismissElevationHint) {

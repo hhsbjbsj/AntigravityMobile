@@ -164,8 +164,12 @@ function Start-BridgeServices {
             if (Test-Port5000Listening) { $ready = $true; break }
         }
         if (-not $ready) {
-            Write-TrayLog "Port 5000 not listening after 4s; launching Node bridge fallback."
+            $helperNote = if ($script:HelperProc.HasExited) { "desktop-helper exited early (code=$($script:HelperProc.ExitCode))" } else { "port 5000 timeout" }
+            Write-TrayLog "Fallback triggered ($helperNote); launching Node bridge directly."
             Start-NodeFallback
+            if ($script:HelperProc.HasExited -and $tray) {
+                $tray.ShowBalloonTip(5000, '桌面助手启动异常（仅窗口预览）', 'desktop-helper.exe 未能启动（可能被杀毒软件拦截），请在安全中心放行后右键托盘重启。', [System.Windows.Forms.ToolTipIcon]::Warning)
+            }
         } else {
             Write-TrayLog "Port 5000 confirmed listening."
         }

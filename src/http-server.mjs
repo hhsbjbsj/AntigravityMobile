@@ -2489,6 +2489,7 @@ app.get('/api/screen/monitors', (req, res) => {
     res.json({
         connected: HelperBridge.isConnected(),
         elevated: HelperBridge.isElevated(),
+        authorized: Pairing.isAuthorized(req.get('x-device-token')),
         activeMonitor: geom?.monitor ?? 0,
         monitors: list.length > 0
             ? list
@@ -3150,7 +3151,12 @@ wss.on('connection', (ws) => {
                 ws.send(JSON.stringify({ event: 'inject_result', data: result }));
             } else if (msg.action === 'mouse') {
                 // Low-latency ordered mouse input over WebSocket (used for smooth window dragging)
-                if (!Pairing.isAuthorized(msg.token)) return;
+                if (!Pairing.isAuthorized(msg.token)) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ event: 'input_rejected', data: { reason: 'pairing_required' } }));
+                    }
+                    return;
+                }
                 const nx = Number(msg.x), ny = Number(msg.y);
                 const type = String(msg.type || '');
                 const button = String(msg.button || 'left');
