@@ -194,6 +194,13 @@ fun SettingsScreen(
             ) {
                 Text("保存")
             }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "版本：v${de.xyourp.antigravitymobile.BuildConfig.VERSION_NAME} (Build ${de.xyourp.antigravitymobile.BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

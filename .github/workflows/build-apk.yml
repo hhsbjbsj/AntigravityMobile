@@ -26,6 +26,12 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;35.0.0" || true
 
+      - name: Restore Persistent Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
@@ -33,9 +39,14 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Rename APK with Version and Run Number
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/AntigravityMobile-v1.3.0-run${{ github.run_number }}.apk"
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: AntigravityMobile-Debug-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: AntigravityMobile-v1.3.0-run${{ github.run_number }}-APK
+          path: dist-apk/*.apk
           retention-days: 30

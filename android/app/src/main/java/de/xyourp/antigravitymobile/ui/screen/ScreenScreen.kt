@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -537,16 +538,17 @@ fun ScreenScreen(
                     Surface(
                         onClick = onToggleFullscreen,
                         shape = RoundedCornerShape(18.dp),
-                        color = Color.Black.copy(alpha = 0.62f),
+                        color = Color(0xCC1E1E24),
                         contentColor = Color.White,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(Icons.Filled.Fullscreen, "全屏", modifier = Modifier.size(18.dp))
-                            Text("全屏", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            Text("全屏", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -666,6 +668,8 @@ fun ScreenScreen(
                 inputMode = inputMode,
                 onModeChange = { onSetMouseMode(it == InputMode.Mouse) },
                 autoRefresh = autoRefresh,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
                 onScroll = onScroll,
                 onSubmit = onSubmit,
                 onKey = onKey,
@@ -684,7 +688,8 @@ private fun MonitorSwitcherPill(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color.Black.copy(alpha = 0.62f),
+        color = Color(0xCC1E1E24),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
     ) {
         Row(
             Modifier.padding(3.dp),
@@ -734,6 +739,8 @@ private fun ControlBar(
     inputMode: InputMode,
     onModeChange: (InputMode) -> Unit,
     autoRefresh: Boolean,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     onScroll: (Float) -> Unit,
     onSubmit: (String) -> Unit,
     onKey: (key: String, ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean) -> Unit,
@@ -790,14 +797,20 @@ private fun ControlBar(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { onModeChange(if (inputMode == InputMode.Touch) InputMode.Mouse else InputMode.Touch) }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         if (inputMode == InputMode.Touch) Icons.Filled.TouchApp else Icons.Filled.Mouse,
                         "切换触控/鼠标模式"
+                    )
+                }
+                IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                        if (isFullscreen) "退出全屏" else "全屏显示",
                     )
                 }
                 IconButton(onClick = onToggleAuto, modifier = Modifier.size(40.dp)) {
@@ -811,8 +824,19 @@ private fun ControlBar(
                 IconButton(onClick = { onScroll(400f) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "向下滚动") }
                 IconButton(onClick = { fire("Enter") }, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "回车") }
                 IconButton(onClick = { fire("Backspace") }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.Backspace, "退格") }
-                IconButton(onClick = { fire("Escape") }, modifier = Modifier.size(40.dp)) {
-                    Text("Esc", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
+                    onClick = { fire("Escape") },
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        "Esc",
+                        maxLines = 1,
+                        softWrap = false,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
                 }
             }
         }

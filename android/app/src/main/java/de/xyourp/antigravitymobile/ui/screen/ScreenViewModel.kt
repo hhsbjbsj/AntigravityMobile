@@ -77,7 +77,13 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     fun setActive(b: Boolean) {
         _active.value = b
         updateWatching()
-        if (b) loadMonitors()
+        if (b) {
+            loadMonitors()
+            viewModelScope.launch {
+                delay(1500)
+                if (_active.value && _monitors.value.size <= 1) loadMonitors()
+            }
+        }
     }
 
     fun loadMonitors() {
