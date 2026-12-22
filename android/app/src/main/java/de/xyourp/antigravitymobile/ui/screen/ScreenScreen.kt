@@ -106,6 +106,7 @@ fun ScreenScreen(
     isMouseMode: Boolean,
     monitors: List<MonitorInfo>,
     activeMonitor: Int,
+    helperElevated: Boolean? = null,
     isFullscreen: Boolean,
     onSelectMonitor: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -123,6 +124,7 @@ fun ScreenScreen(
     var preferLandscape by remember { mutableStateOf(true) }
     var hudExpanded by remember { mutableStateOf(true) }
     var showFullscreenKeyboard by remember { mutableStateOf(false) }
+    var dismissElevationHint by remember { mutableStateOf(false) }
 
     BackHandler(enabled = isFullscreen) {
         if (showFullscreenKeyboard) {
@@ -735,6 +737,22 @@ fun ScreenScreen(
                         text = if (isDragging) "拖拽中…" else if (inputMode == InputMode.Mouse) "左键已按住 · 滑动拖拽" else "拖拽已就绪 · 滑动拖拽",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            } else if (!isFullscreen && helperElevated == false && !dismissElevationHint) {
+                Surface(
+                    onClick = { dismissElevationHint = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xCC92400E),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "普通权限 · 电脑端管理员运行可操控高权限窗口 ×",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
             }

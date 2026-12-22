@@ -51,6 +51,7 @@ impl Hub {
             monitor: active.map(|m| m.index).unwrap_or(idx),
             monitors: mon_list,
             pairing_code: None,
+            elevated: crate::input::is_elevated(),
         }
     }
 }

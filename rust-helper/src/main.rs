@@ -31,7 +31,11 @@ async fn main() {
         .unwrap_or(DEFAULT_PORT);
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
 
-    log::info!("desktop-helper starting (multi-monitor enabled)");
+    if input::is_elevated() {
+        log::info!("desktop-helper starting (multi-monitor enabled, ADMINISTRATOR elevated — full UIPI control)");
+    } else {
+        log::warn!("desktop-helper starting (multi-monitor enabled, STANDARD user — Windows UIPI blocks clicking Administrator windows like game launchers / Task Manager)");
+    }
 
     let hub = Hub::new();
 

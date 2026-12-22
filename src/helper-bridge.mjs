@@ -30,6 +30,7 @@ const MAX_BACKOFF = 10000;
 let geometry = { width: 0, height: 0, monitor: 0 };
 let monitors = [];
 let pairingCode = null;
+let elevated = false;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
 
 // Outbound queue for keystroke/text commands that arrive while the helper WS is
@@ -83,8 +84,9 @@ function connect() {
                         monitors = msg.monitors;
                     }
                     pairingCode = msg.pairing_code ?? null;
-                    helperEvents.emit('hello', { geometry, monitors, pairingCode });
-                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1})`);
+                    elevated = Boolean(msg.elevated);
+                    helperEvents.emit('hello', { geometry, monitors, pairingCode, elevated });
+                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1}, elevated=${elevated})`);
                 }
             } catch (e) { /* ignore malformed control msg */ }
         }
@@ -153,6 +155,7 @@ export function selectMonitor(index) {
 }
 
 export function isConnected() { return connected; }
+export function isElevated() { return elevated; }
 export function getGeometry() { return geometry; }
 export function getMonitors() { return monitors; }
 export function getPairingCode() { return pairingCode; }

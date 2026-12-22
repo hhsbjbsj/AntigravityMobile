@@ -1,9 +1,10 @@
-﻿# Antigravity Mobile — Windows System Tray Host (Zero Black Window!)
+﻿# Antigravity Mobile — Windows System Tray Host (Zero Black Window + Optional UAC Elevation!)
 # Launches desktop-helper.exe + Node bridge silently in the background and provides
-# a Windows system tray icon with QR Connect, Admin, Restart, Auto-Start, and Exit.
+# a Windows system tray icon with QR Connect, Admin, Elevation Toggle, Restart, Auto-Start, and Exit.
 
 param(
-    [string]$ProjectDir = (Split-Path -Parent $PSScriptRoot)
+    [string]$ProjectDir = (Split-Path -Parent $PSScriptRoot),
+    [switch]$NoElevate
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -12,6 +13,46 @@ Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'SilentlyContinue'
 $env:MOBILE_SKIP_AUTH_PROMPT = '1'
 Set-Location $ProjectDir
+
+function Test-IsAdmin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $p = New-Object Security.Principal.WindowsPrincipal($id)
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Ensure-AntigravityRunning {
+    # Launch Antigravity with CDP port 9333 only if not already running (never kills active sessions).
+    # Doing this BEFORE elevation keeps Antigravity itself running as the normal user.
+    if (-not (Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue)) {
+        $agExe = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity\Antigravity.exe'
+        if (Test-Path $agExe) {
+            Start-Process -FilePath $agExe -ArgumentList '--remote-debugging-port=9333'
+        }
+    }
+}
+
+$script:IsAdmin = Test-IsAdmin
+
+# Request standard Windows UAC elevation on manual launch so desktop-helper.exe can control
+# Administrator-elevated windows (e.g. game launchers like miHoYo Launcher, Task Manager, installers).
+# If the user declines UAC or -NoElevate is passed (e.g. logon auto-start), gracefully run in standard mode.
+if (-not $script:IsAdmin -and -not $NoElevate) {
+    Ensure-AntigravityRunning
+    $argList = @(
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-WindowStyle', 'Hidden',
+        '-File', "`"$PSCommandPath`"",
+        '-ProjectDir', "`"$ProjectDir`"",
+        '-NoElevate'
+    )
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        exit 0
+    } catch {
+        # User declined UAC — continue in standard user mode cleanly
+    }
+}
 
 # Single-instance mutex so double-clicking twice doesn't spawn duplicate tray icons
 $createdNew = $false
@@ -64,14 +105,7 @@ function Stop-BridgeServices {
 
 function Start-BridgeServices {
     Stop-BridgeServices
-
-    # Auto-launch Antigravity with CDP port 9333 only if not already running (never kills active sessions)
-    if (-not (Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue)) {
-        $agExe = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity\Antigravity.exe'
-        if (Test-Path $agExe) {
-            Start-Process -FilePath $agExe -ArgumentList '--remote-debugging-port=9333'
-        }
-    }
+    Ensure-AntigravityRunning
 
     $helperExe = Join-Path $ProjectDir 'rust-helper\target\release\desktop-helper.exe'
     if (Test-Path $helperExe) {
@@ -96,10 +130,9 @@ function Start-BridgeServices {
     }
 }
 
-# Registry Auto-Start helper
+# Registry Auto-Start helper (passes -NoElevate so Windows logon isn't interrupted by UAC)
 $runKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValueName = 'AntigravityMobileTray'
-$trayBatPath = Join-Path $ProjectDir 'start-tray.bat'
 
 function Test-AutoStart {
     $val = (Get-ItemProperty -Path $runKeyPath -Name $runValueName -ErrorAction SilentlyContinue).$runValueName
@@ -108,14 +141,14 @@ function Test-AutoStart {
 
 function Set-AutoStart([bool]$enable) {
     if ($enable) {
-        $cmd = "wscript.exe //B `"$(Join-Path $ProjectDir 'scripts\launch-tray-hidden.vbs')`""
+        $cmd = "wscript.exe //B `"$(Join-Path $ProjectDir 'scripts\launch-tray-hidden.vbs')`" -NoElevate"
         Set-ItemProperty -Path $runKeyPath -Name $runValueName -Value $cmd
     } else {
         Remove-ItemProperty -Path $runKeyPath -Name $runValueName -ErrorAction SilentlyContinue
     }
 }
 
-# Build a crisp custom vector-drawn tray icon (blue rounded circle + white 'A')
+# Build a crisp custom vector-drawn tray icon (blue rounded circle + white 'A'; green dot when Admin)
 $bmp = New-Object System.Drawing.Bitmap(32, 32)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -127,13 +160,21 @@ $sf = New-Object System.Drawing.StringFormat
 $sf.Alignment = [System.Drawing.StringAlignment]::Center
 $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
 $g.DrawString('A', $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF(0, 1, 32, 31)), $sf)
+if ($script:IsAdmin) {
+    $dotBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 34, 197, 94))
+    $g.FillEllipse($dotBrush, 21, 21, 9, 9)
+}
 $g.Dispose()
 $iconHandle = $bmp.GetHicon()
 $trayIconObj = [System.Drawing.Icon]::FromHandle($iconHandle)
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $tray.Icon = $trayIconObj
-$tray.Text = 'Antigravity Mobile 移动伴侣（运行中）'
+if ($script:IsAdmin) {
+    $tray.Text = 'Antigravity 手机伴侣（管理员全权限模式）'
+} else {
+    $tray.Text = 'Antigravity 手机伴侣（普通权限模式）'
+}
 $tray.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -145,6 +186,37 @@ $itemAdmin = $menu.Items.Add('⚙️ 打开本机管理后台')
 $itemAdmin.Add_Click({ Start-Process 'http://localhost:5000/admin' })
 
 $menu.Items.Add('-') | Out-Null
+
+if ($script:IsAdmin) {
+    $itemPriv = $menu.Items.Add('🛡️ 管理员操控模式：已开启（支持高权限窗口）')
+    $itemPriv.Enabled = $false
+} else {
+    $itemPriv = $menu.Items.Add('🛡️ 提权为管理员模式（解锁米哈游启动器等窗口）')
+    $itemPriv.Add_Click({
+        $argList = @(
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-WindowStyle', 'Hidden',
+            '-File', "`"$PSCommandPath`"",
+            '-ProjectDir', "`"$ProjectDir`"",
+            '-NoElevate'
+        )
+        try {
+            $tray.Visible = $false
+            Stop-BridgeServices
+            $mutex.ReleaseMutex()
+            $mutex.Dispose()
+            Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null
+            $tray.Dispose()
+            [System.Windows.Forms.Application]::Exit()
+        } catch {
+            # User cancelled UAC; restore tray cleanly
+            $tray.Visible = $true
+            Start-BridgeServices
+            $tray.ShowBalloonTip(2500, 'Antigravity Mobile', '已取消提权，继续以普通权限运行。', [System.Windows.Forms.ToolTipIcon]::Info)
+        }
+    })
+}
 
 $itemRestart = $menu.Items.Add('🔄 重启桥接与双屏助手')
 $itemRestart.Add_Click({
@@ -174,8 +246,14 @@ $tray.Add_DoubleClick({ Start-Process 'http://localhost:5000/connect' })
 
 # Boot services right away
 Start-BridgeServices
-$tray.ShowBalloonTip(3500, 'Antigravity Mobile 已在托盘运行', '双击托盘图标可打开扫码连接页，右键可重启或设置开机自启。', [System.Windows.Forms.ToolTipIcon]::Info)
+if ($script:IsAdmin) {
+    $tray.ShowBalloonTip(3500, 'Antigravity 手机伴侣已运行（管理员模式）', '已开启高权限远程操控，可正常点击与拖拽游戏启动器/任务管理器等窗口。', [System.Windows.Forms.ToolTipIcon]::Info)
+} else {
+    $tray.ShowBalloonTip(3500, 'Antigravity 手机伴侣已运行（普通权限）', '如需操控米哈游启动器或任务管理器等管理员窗口，请右键托盘图标点击「提权为管理员模式」。', [System.Windows.Forms.ToolTipIcon]::Info)
+}
 
 [System.Windows.Forms.Application]::Run()
-$mutex.ReleaseMutex()
-$mutex.Dispose()
+try {
+    $mutex.ReleaseMutex()
+    $mutex.Dispose()
+} catch {}

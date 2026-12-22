@@ -9,7 +9,7 @@ echo   Antigravity Mobile 移动伴侣 — 一键启动整套服务
 echo ===================================================
 echo.
 
-REM ---
+REM --- Check Node.js
 where node >nul 2>&1
 if errorlevel 1 (
     echo [错误] 未检测到 Node.js，请先安装 Node.js 18 或以上版本！
@@ -20,20 +20,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM ---
-if not exist "%~dp0node_modules\" (
-    echo [首次运行] 正在自动安装运行依赖 npm install ...
-    call npm install --omit=dev
-    if errorlevel 1 (
-        echo [错误] 依赖安装失败，请检查网络后重试。
-        pause
-        exit /b 1
-    )
-    echo 依赖安装完成！
-    echo.
-)
-
-REM ---
+REM --- Ensure Antigravity is launched as standard user BEFORE optional UAC elevation
 tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul
 if errorlevel 1 (
     if exist "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe" (
@@ -47,12 +34,45 @@ if errorlevel 1 (
     echo [1/3] 检测到 Antigravity 已在运行。
 )
 
-REM ---
+REM --- Check Administrator elevation (required by Windows UIPI to click elevated windows such as game launchers / Task Manager)
+net session >nul 2>&1
+if not errorlevel 1 goto :elevated_ok
+if "%MOBILE_NO_ELEVATE%"=="1" goto :standard_mode
+
+echo [权限] 正在请求 Windows 管理员权限，以便远程操控游戏启动器/任务管理器等高权限窗口...
+powershell -NoProfile -Command "try { Start-Process -FilePath '%~f0' -Verb RunAs -ErrorAction Stop; exit 0 } catch { exit 1 }"
+if not errorlevel 1 exit /b 0
+
+:standard_mode
+echo [提示] 当前为普通权限运行，无法远程点击管理员权限窗口（如米哈游启动器、任务管理器）。
+echo        如需操控高权限窗口，请右键以管理员身份运行本脚本。
+echo.
+goto :after_priv
+
+:elevated_ok
+echo [权限] 已获得管理员权限，可完整操控包括米哈游启动器、任务管理器在内的所有窗口！
+echo.
+
+:after_priv
+REM --- Auto-install dependencies on first run
+if not exist "%~dp0node_modules\" (
+    echo [首次运行] 正在自动安装运行依赖 npm install ...
+    call npm install --omit=dev
+    if errorlevel 1 (
+        echo [错误] 依赖安装失败，请检查网络后重试。
+        pause
+        exit /b 1
+    )
+    echo 依赖安装完成！
+    echo.
+)
+
+REM --- Clean old port 5000 process
 echo [2/3] 正在清理旧的端口 5000 服务进程...
 taskkill /F /IM desktop-helper.exe >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
 
-REM ---
+REM --- Start desktop-helper + bridge
 echo [3/3] 正在启动 Antigravity 移动桥接服务...
 echo 请保持此窗口开启（可最小化），下方将显示局域网与 Tailscale 连接地址。
 echo ===================================================

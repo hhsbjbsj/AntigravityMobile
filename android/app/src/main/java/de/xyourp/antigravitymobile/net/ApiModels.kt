@@ -417,6 +417,7 @@ data class MonitorInfo(
 @Serializable
 data class MonitorsResponse(
     val connected: Boolean = false,
+    val elevated: Boolean? = null,
     val activeMonitor: Int = 0,
     val monitors: List<MonitorInfo> = emptyList(),
     val success: Boolean = true,

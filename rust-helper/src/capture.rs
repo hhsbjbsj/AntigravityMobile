@@ -249,6 +249,7 @@ fn run_once(
         monitor: idx,
         monitors: mon_list,
         pairing_code: None,
+        elevated: crate::input::is_elevated(),
     });
 
     let factor = downsample_factor(w as u32, h as u32, opts.max_w, opts.max_h);

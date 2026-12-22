@@ -39,6 +39,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _activeMonitor = MutableStateFlow(0)
     val activeMonitor: StateFlow<Int> = _activeMonitor.asStateFlow()
 
+    /** True if desktop-helper.exe is elevated (Administrator); false if standard user (UIPI blocks admin windows). */
+    private val _helperElevated = MutableStateFlow<Boolean?>(null)
+    val helperElevated: StateFlow<Boolean?> = _helperElevated.asStateFlow()
+
     private val _active = MutableStateFlow(false)
 
     /** One-shot user-facing errors (e.g. input failed to reach the remote). */
@@ -95,6 +99,9 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                     _monitors.value = resp.monitors
                 }
                 _activeMonitor.value = resp.activeMonitor
+                if (resp.connected && resp.elevated != null) {
+                    _helperElevated.value = resp.elevated
+                }
             }
         }
     }

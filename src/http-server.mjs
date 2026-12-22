@@ -921,7 +921,7 @@ app.get('/api/setup/status', localhostOnly, async (req, res) => {
         cdp: { port: cdpPort, active: cdpActive },
         helper: {
             exeExists: !!helperExe, exePath: helperExe,
-            connected: HelperBridge.isConnected(), geometry: HelperBridge.getGeometry(),
+            connected: HelperBridge.isConnected(), elevated: HelperBridge.isElevated(), geometry: HelperBridge.getGeometry(),
             cargoAvailable: await hasCargo(),
             build: helperBuild,
         },
@@ -2469,6 +2469,7 @@ app.get('/api/screen/monitors', (req, res) => {
     const list = HelperBridge.getMonitors();
     res.json({
         connected: HelperBridge.isConnected(),
+        elevated: HelperBridge.isElevated(),
         activeMonitor: geom?.monitor ?? 0,
         monitors: list.length > 0
             ? list
@@ -2486,7 +2487,7 @@ app.post('/api/screen/monitor', (req, res) => {
         const ok = HelperBridge.selectMonitor(index);
         if (!ok) return res.status(503).json({ success: false, error: '桌面助手未连接' });
         const list = HelperBridge.getMonitors();
-        res.json({ success: true, activeMonitor: index, monitors: list });
+        res.json({ success: true, elevated: HelperBridge.isElevated(), activeMonitor: index, monitors: list });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
@@ -3184,11 +3185,12 @@ HelperBridge.helperEvents.on('frame', (buf) => {
         }
     }
 });
-HelperBridge.helperEvents.on('hello', ({ geometry, monitors }) => {
+HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {
     broadcast('monitors_changed', {
         activeMonitor: geometry?.monitor ?? 0,
         width: geometry?.width ?? 0,
         height: geometry?.height ?? 0,
+        elevated: Boolean(elevated),
         monitors: monitors || [],
     });
 });

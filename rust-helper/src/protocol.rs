@@ -76,5 +76,7 @@ pub enum HelperEvent {
         #[serde(default)]
         monitors: Vec<MonitorInfo>,
         pairing_code: Option<String>,
+        #[serde(default)]
+        elevated: bool,
     },
 }

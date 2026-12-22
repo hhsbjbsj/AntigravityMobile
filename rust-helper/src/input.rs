@@ -1,24 +1,43 @@
-//! Native input injection (multi-monitor aware) via Win32 `SendInput`
-//! (`MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`) + `enigo`.
+//! Native input injection (multi-monitor aware) via pure Win32 `SendInput`
+//! (`MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`,
+//! button down/up, and wheel scroll with `dwExtraInfo = 0`) + `enigo` for keyboard.
 //!
-//! Why Win32 `SendInput` with `MOUSEEVENTF_VIRTUALDESK`?
+//! Why pure Win32 `SendInput` for all mouse events?
 //! 1. `enigo 0.2`'s `Coordinate::Abs` omits `MOUSEEVENTF_VIRTUALDESK`, clamping
 //!    movement to the primary display only.
-//! 2. `SetCursorPos` alone does not always drive Windows' modal titlebar drag
-//!    loop (`WM_SYSCOMMAND` / `SC_MOVE`) reliably.
-//! 3. `SendInput` with `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`
-//!    maps physical virtual-desktop coordinates across ALL monitors (including
-//!    negative offsets) and natively drives window dragging, resizing, and D&D.
+//! 2. `enigo 0.2` stamps a non-zero `dwExtraInfo` tag on synthetic clicks, which
+//!    some game launchers / Qt / DirectUI / CEF windows ignore or misclassify.
+//! 3. Sending `[MOVE_VIRTUALDESK, BUTTON_FLAG]` atomically with `dwExtraInfo = 0`
+//!    maps physical virtual-desktop coordinates across ALL monitors and natively
+//!    drives buttons, window dragging, resizing, and D&D.
+//! 4. Note on Windows UIPI (User Interface Privilege Isolation): controlling
+//!    Administrator-elevated windows (e.g. game launchers like miHoYo Launcher,
+//!    Task Manager, installers) requires `desktop-helper.exe` itself to run with
+//!    Administrator privileges (`is_elevated() == true`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use enigo::{
-    Axis, Button, Direction, Enigo, Key, Keyboard, Mouse, Settings,
-};
+#[cfg(not(windows))]
+use enigo::{Axis, Button};
+use enigo::{Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use tokio::sync::broadcast;
 
 use crate::protocol::{InputCommand, MonitorInfo};
+
+/// Returns true if the current process is running with Administrator (elevated)
+/// privileges on Windows, allowing `SendInput` to interact with elevated windows
+/// (such as game launchers, Task Manager, and installers) across UIPI.
+pub fn is_elevated() -> bool {
+    #[cfg(windows)]
+    {
+        win_mouse::is_process_elevated()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
 
 #[cfg(windows)]
 mod win_mouse {
@@ -26,13 +45,25 @@ mod win_mouse {
 
     const INPUT_MOUSE: u32 = 0;
     const MOUSEEVENTF_MOVE: u32 = 0x0001;
+    const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
+    const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+    const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
+    const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+    const MOUSEEVENTF_MIDDLEDOWN: u32 = 0x0020;
+    const MOUSEEVENTF_MIDDLEUP: u32 = 0x0040;
+    const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+    const MOUSEEVENTF_HWHEEL: u32 = 0x1000;
     const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
     const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+    const WHEEL_DELTA: i32 = 120;
 
     const SM_XVIRTUALSCREEN: i32 = 76;
     const SM_YVIRTUALSCREEN: i32 = 77;
     const SM_CXVIRTUALSCREEN: i32 = 78;
     const SM_CYVIRTUALSCREEN: i32 = 79;
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION_CLASS: u32 = 20;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -64,36 +95,155 @@ mod win_mouse {
         fn SetCursorPos(x: i32, y: i32) -> i32;
     }
 
-    /// Move the OS cursor to virtual-desktop physical pixel `(abs_x, abs_y)` using
-    /// hardware-level `SendInput` with `MOUSEEVENTF_VIRTUALDESK`.
-    pub fn move_virtual_desktop(abs_x: i32, abs_y: i32) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(
+            process_handle: isize,
+            desired_access: u32,
+            token_handle: *mut isize,
+        ) -> i32;
+        fn GetTokenInformation(
+            token_handle: isize,
+            token_information_class: u32,
+            token_information: *mut u32,
+            token_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    pub fn is_process_elevated() -> bool {
+        unsafe {
+            let mut token: isize = 0;
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut elevated: u32 = 0;
+            let mut ret_len: u32 = 0;
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_ELEVATION_CLASS,
+                &mut elevated,
+                size_of::<u32>() as u32,
+                &mut ret_len,
+            );
+            CloseHandle(token);
+            ok != 0 && elevated != 0
+        }
+    }
+
+    fn make_move_input(abs_x: i32, abs_y: i32) -> Option<INPUT> {
         unsafe {
             let vx = GetSystemMetrics(SM_XVIRTUALSCREEN) as i64;
             let vy = GetSystemMetrics(SM_YVIRTUALSCREEN) as i64;
             let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN) as i64;
             let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN) as i64;
 
-            if vw > 1 && vh > 1 {
-                let nx = (((abs_x as i64 - vx) * 65535 + (vw - 1) / 2) / (vw - 1))
-                    .clamp(0, 65535) as i32;
-                let ny = (((abs_y as i64 - vy) * 65535 + (vh - 1) / 2) / (vh - 1))
-                    .clamp(0, 65535) as i32;
-                let input = INPUT {
-                    r#type: INPUT_MOUSE,
-                    mi: MOUSEINPUT {
-                        dx: nx,
-                        dy: ny,
-                        mouse_data: 0,
-                        dw_flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        time: 0,
-                        dw_extra_info: 0,
-                    },
-                };
+            if vw <= 1 || vh <= 1 {
+                return None;
+            }
+            let nx = (((abs_x as i64 - vx) * 65535 + (vw - 1) / 2) / (vw - 1))
+                .clamp(0, 65535) as i32;
+            let ny = (((abs_y as i64 - vy) * 65535 + (vh - 1) / 2) / (vh - 1))
+                .clamp(0, 65535) as i32;
+            Some(INPUT {
+                r#type: INPUT_MOUSE,
+                mi: MOUSEINPUT {
+                    dx: nx,
+                    dy: ny,
+                    mouse_data: 0,
+                    dw_flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dw_extra_info: 0,
+                },
+            })
+        }
+    }
+
+    /// Move the OS cursor to virtual-desktop physical pixel `(abs_x, abs_y)` using
+    /// hardware-level `SendInput` with `MOUSEEVENTF_VIRTUALDESK`.
+    pub fn move_virtual_desktop(abs_x: i32, abs_y: i32) {
+        unsafe {
+            if let Some(input) = make_move_input(abs_x, abs_y) {
                 if SendInput(1, &input, size_of::<INPUT>() as i32) == 1 {
                     return;
                 }
             }
             SetCursorPos(abs_x, abs_y);
+        }
+    }
+
+    /// Atomically move to `(abs_x, abs_y)` and inject a mouse button press/release
+    /// via pure Win32 `SendInput` with `dwExtraInfo = 0`.
+    pub fn button_at_virtual_desktop(abs_x: i32, abs_y: i32, button: &str, down: bool) {
+        let btn_flag = match (button, down) {
+            ("right", true) => MOUSEEVENTF_RIGHTDOWN,
+            ("right", false) => MOUSEEVENTF_RIGHTUP,
+            ("middle", true) => MOUSEEVENTF_MIDDLEDOWN,
+            ("middle", false) => MOUSEEVENTF_MIDDLEUP,
+            (_, true) => MOUSEEVENTF_LEFTDOWN,
+            (_, false) => MOUSEEVENTF_LEFTUP,
+        };
+        let btn_input = INPUT {
+            r#type: INPUT_MOUSE,
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouse_data: 0,
+                dw_flags: btn_flag,
+                time: 0,
+                dw_extra_info: 0,
+            },
+        };
+        unsafe {
+            if let Some(move_in) = make_move_input(abs_x, abs_y) {
+                let batch = [move_in, btn_input];
+                SendInput(2, batch.as_ptr(), size_of::<INPUT>() as i32);
+            } else {
+                SetCursorPos(abs_x, abs_y);
+                SendInput(1, &btn_input, size_of::<INPUT>() as i32);
+            }
+        }
+    }
+
+    /// Scroll vertically (positive `lines` scrolls page down) and/or horizontally.
+    pub fn wheel_scroll(vertical_lines: i32, horizontal_lines: i32) {
+        unsafe {
+            if vertical_lines != 0 {
+                let delta = (-vertical_lines).saturating_mul(WHEEL_DELTA) as u32;
+                let input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouse_data: delta,
+                        dw_flags: MOUSEEVENTF_WHEEL,
+                        time: 0,
+                        dw_extra_info: 0,
+                    },
+                };
+                SendInput(1, &input, size_of::<INPUT>() as i32);
+            }
+            if horizontal_lines != 0 {
+                let delta = horizontal_lines.saturating_mul(WHEEL_DELTA) as u32;
+                let input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouse_data: delta,
+                        dw_flags: MOUSEEVENTF_HWHEEL,
+                        time: 0,
+                        dw_extra_info: 0,
+                    },
+                };
+                SendInput(1, &input, size_of::<INPUT>() as i32);
+            }
         }
     }
 }
@@ -134,7 +284,10 @@ pub fn spawn(
             };
 
             let fallback = enigo.main_display().unwrap_or((1920, 1080));
-            log::info!("input ready (multi-monitor virtual-desktop SendInput mapping)");
+            log::info!(
+                "input ready (pure Win32 SendInput virtual-desktop mapping, elevated={})",
+                is_elevated()
+            );
 
             while let Ok(cmd) = rx.recv() {
                 let (ox, oy, w, h) = active_bounds(&monitors, &active_monitor, fallback);
@@ -199,28 +352,44 @@ fn dispatch(
             )?;
         }
         InputCommand::Button { x, y, button, down } => {
-            move_pointer_virtual(
-                enigo,
-                to_abs_on_monitor(*x, ox, w),
-                to_abs_on_monitor(*y, oy, h),
-            )?;
-            let b = match button.as_str() {
-                "right" => Button::Right,
-                "middle" => Button::Middle,
-                _ => Button::Left,
-            };
-            let dir = if *down { Direction::Press } else { Direction::Release };
-            enigo.button(b, dir).map_err(|e| e.to_string())?;
+            let abs_x = to_abs_on_monitor(*x, ox, w);
+            let abs_y = to_abs_on_monitor(*y, oy, h);
+            #[cfg(windows)]
+            {
+                win_mouse::button_at_virtual_desktop(abs_x, abs_y, button.as_str(), *down);
+            }
+            #[cfg(not(windows))]
+            {
+                move_pointer_virtual(enigo, abs_x, abs_y)?;
+                let b = match button.as_str() {
+                    "right" => Button::Right,
+                    "middle" => Button::Middle,
+                    _ => Button::Left,
+                };
+                let dir = if *down { Direction::Press } else { Direction::Release };
+                enigo.button(b, dir).map_err(|e| e.to_string())?;
+            }
         }
-        InputCommand::Scroll { dy, .. } => {
-            let lines = (dy / 40.0).round() as i32;
-            let lines = if lines == 0 && *dy != 0.0 {
+        InputCommand::Scroll { dx, dy, .. } => {
+            let v_lines = (dy / 40.0).round() as i32;
+            let v_lines = if v_lines == 0 && *dy != 0.0 {
                 if *dy > 0.0 { 1 } else { -1 }
             } else {
-                lines
+                v_lines
             };
-            if lines != 0 {
-                enigo.scroll(lines, Axis::Vertical).map_err(|e| e.to_string())?;
+            let h_lines = (dx / 40.0).round() as i32;
+            #[cfg(windows)]
+            {
+                win_mouse::wheel_scroll(v_lines, h_lines);
+            }
+            #[cfg(not(windows))]
+            {
+                if v_lines != 0 {
+                    enigo.scroll(v_lines, Axis::Vertical).map_err(|e| e.to_string())?;
+                }
+                if h_lines != 0 {
+                    enigo.scroll(h_lines, Axis::Horizontal).map_err(|e| e.to_string())?;
+                }
             }
         }
         InputCommand::Key { key, down, ctrl, alt, shift, meta } => {
