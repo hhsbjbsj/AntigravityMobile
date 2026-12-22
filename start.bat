@@ -25,7 +25,7 @@ if errorlevel 1 (
 
 :: 2. 清理旧的桥接进程与桌面助手进程树，确保加载最新代码
 echo [2/3] 正在清理旧的端口 5000 服务进程...
-taskkill /F /T /IM desktop-helper.exe >nul 2>&1
+taskkill /F /IM desktop-helper.exe >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
 
 :: 3. 启动服务：若已编译 desktop-helper.exe 则启动桌面远程控制 + 桥接守护，否则直接启动 Node 桥接服务
