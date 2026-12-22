@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -70,6 +72,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asImageBitmap
@@ -167,8 +170,36 @@ fun ScreenScreen(
 
     Column(modifier.fillMaxSize().imePadding()) {
         val inputMode = if (isMouseMode) InputMode.Mouse else InputMode.Touch
+        val haptic = LocalHapticFeedback.current
         var virtualCursor by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
-        
+        var dragLock by remember { mutableStateOf(false) }
+        var isDragging by remember { mutableStateOf(false) }
+
+        val toggleDragLock: () -> Unit = {
+            if (inputMode == InputMode.Mouse) {
+                if (dragLock) {
+                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                    dragLock = false
+                } else {
+                    onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                    dragLock = true
+                }
+            } else {
+                dragLock = !dragLock
+            }
+        }
+
+        // Never leave the remote left mouse button stuck down when switching mode or leaving the screen.
+        DisposableEffect(inputMode) {
+            onDispose {
+                if (dragLock || isDragging) {
+                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                    dragLock = false
+                    isDragging = false
+                }
+            }
+        }
+
         val cursorPainter = painterResource(id = R.drawable.cursor_logo)
 
         Box(
@@ -239,21 +270,6 @@ fun ScreenScreen(
             Box(
                 Modifier.fillMaxSize()
                     .onSizeChanged { containerSize = it }
-                    .pointerInput(containerSize, imgAspect, inputMode) {
-                        // Mouse mode only: virtual-cursor click and right-click.
-                        // Touch mode tap/hold/drag are handled by the unified handler below.
-                        if (inputMode != InputMode.Mouse) return@pointerInput
-                        detectTapGestures(
-                            onTap = {
-                                onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
-                                onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
-                            },
-                            onLongPress = {
-                                onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "right", null, null)
-                                onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "right", null, null)
-                            }
-                        )
-                    }
                     .pointerInput(Unit) {
                         // Three-finger scroll (RustDesk Android: Three-Finger vertical drag →
                         // wheel). Accumulate raw pixel deltas and fire once we've built up
@@ -284,24 +300,208 @@ fun ScreenScreen(
                         }
                     }
                     .pointerInput(containerSize, imgAspect, inputMode) {
-                        if (inputMode != InputMode.Touch) return@pointerInput
-                        // Single-finger touch, faithful to RustDesk's Android gesture model.
-                        // The key point the previous version got wrong: a plain one-finger move
-                        // must NOT hold the left button. The button is held ONLY by a
-                        // double-tap-then-drag. So a single tap (or a stray finger slide) can
-                        // never leave the remote stuck in mousePressed.
-                        //
-                        //   • Tap                    → left click
-                        //   • Double-tap             → double click
-                        //   • Double-tap, then drag  → HOLD left button + drag (RustDesk "hold")
-                        //   • Drag (one tap + move)  → move the remote cursor only, no button
-                        //   • Long-press             → right click
+                        if (inputMode != InputMode.Mouse) return@pointerInput
+                        // Unified Mouse-mode trackpad gesture handler:
+                        //   • Single-finger slide             → move virtual cursor (or drag if dragLock is ON)
+                        //   • Tap                             → left click (or release dragLock if ON)
+                        //   • Double-tap                      → double click
+                        //   • Long-press (~380ms) + lift      → right click
+                        //   • Long-press (~380ms) + slide     → HOLD left button & drag window!
+                        //   • Double-tap + slide              → HOLD left button & drag window!
                         val slop = viewConfiguration.touchSlop
-                        val longPressMs = viewConfiguration.longPressTimeoutMillis
+                        val longPressMs = viewConfiguration.longPressTimeoutMillis.coerceAtMost(420L)
+                        val doubleTapMs = viewConfiguration.doubleTapTimeoutMillis.coerceAtMost(240L)
+
+                        fun moveVirtualBy(delta: Offset, holdingLeft: Boolean) {
+                            val cw = containerSize.width.toFloat()
+                            val ch = containerSize.height.toFloat()
+                            if (cw <= 0f || ch <= 0f) return
+                            val fitW = if (cw / ch > imgAspect) ch * imgAspect else cw
+                            val fitH = if (cw / ch > imgAspect) ch else cw / imgAspect
+                            val dx = delta.x / (fitW * scale)
+                            val dy = delta.y / (fitH * scale)
+                            virtualCursor = Offset(
+                                (virtualCursor.x + dx).coerceIn(0f, 1f),
+                                (virtualCursor.y + dy).coerceIn(0f, 1f),
+                            )
+                            onMouse(
+                                "mouseMoved",
+                                virtualCursor.x,
+                                virtualCursor.y,
+                                if (holdingLeft) "left" else "none",
+                                null,
+                                null,
+                            )
+                        }
+
+                        suspend fun AwaitPointerEventScope.slideCursorUntilUp(
+                            id: PointerId,
+                            initialPrev: Offset,
+                            holdingLeft: Boolean,
+                        ) {
+                            var prev = initialPrev
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                if (e.changes.count { it.pressed } > 1) break
+                                val c = e.changes.firstOrNull { it.id == id } ?: break
+                                val delta = c.position - prev
+                                prev = c.position
+                                if (!c.pressed) break
+                                if (delta != Offset.Zero) {
+                                    moveVirtualBy(delta, holdingLeft)
+                                }
+                                c.consume()
+                            }
+                        }
+
+                        awaitPointerEventScope {
+                            while (true) {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val id = down.id
+                                val startPos = down.position
+                                var pos = startPos
+                                var moved = false
+                                var multi = false
+                                var longPressed = false
+                                val startTime = down.uptimeMillis
+                                var curTime = startTime
+
+                                // Phase 1: wait for slide, lift, multi-touch, or long-press threshold.
+                                while (true) {
+                                    val remaining = longPressMs - (curTime - startTime)
+                                    val e = if (!moved && !longPressed && remaining > 0)
+                                        withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                                    else awaitPointerEvent()
+
+                                    if (e == null) {
+                                        longPressed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        break
+                                    }
+                                    if (e.changes.count { it.pressed } > 1) { multi = true; break }
+                                    val c = e.changes.firstOrNull { it.id == id } ?: break
+                                    curTime = c.uptimeMillis
+                                    pos = c.position
+                                    if (!c.pressed) break
+                                    if ((c.position - startPos).getDistance() > slop) {
+                                        moved = true
+                                        c.consume()
+                                        break
+                                    }
+                                }
+
+                                if (multi) continue
+
+                                if (longPressed) {
+                                    // Long-press armed: lift still → right click; slide → left-button drag!
+                                    var dragStarted = false
+                                    var prev = startPos
+                                    while (true) {
+                                        val e = awaitPointerEvent()
+                                        if (e.changes.count { it.pressed } > 1) break
+                                        val c = e.changes.firstOrNull { it.id == id } ?: break
+                                        val delta = c.position - prev
+                                        prev = c.position
+                                        if (!c.pressed) break
+                                        if (!dragStarted && (c.position - startPos).getDistance() > slop) {
+                                            dragStarted = true
+                                            isDragging = true
+                                            if (!dragLock) {
+                                                onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                            }
+                                            moveVirtualBy(c.position - startPos, true)
+                                            c.consume()
+                                        } else if (dragStarted) {
+                                            if (delta != Offset.Zero) moveVirtualBy(delta, true)
+                                            c.consume()
+                                        }
+                                    }
+                                    if (dragStarted) {
+                                        isDragging = false
+                                        if (!dragLock) {
+                                            onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                        }
+                                    } else {
+                                        onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "right", null, null)
+                                        onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "right", null, null)
+                                    }
+                                    continue
+                                }
+
+                                if (moved) {
+                                    moveVirtualBy(pos - startPos, dragLock)
+                                    slideCursorUntilUp(id, pos, dragLock)
+                                    continue
+                                }
+
+                                // Quick tap: if dragLock was active, tap releases the held left button.
+                                if (dragLock) {
+                                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    dragLock = false
+                                    continue
+                                }
+
+                                // Wait briefly for second tap (double click or double-tap-drag).
+                                val second = withTimeoutOrNull(doubleTapMs) {
+                                    var d: PointerInputChange? = null
+                                    while (d == null) {
+                                        val e = awaitPointerEvent()
+                                        d = e.changes.firstOrNull { it.pressed && !it.previousPressed }
+                                    }
+                                    d
+                                }
+
+                                if (second == null) {
+                                    onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    continue
+                                }
+
+                                val id2 = second.id
+                                val start2 = second.position
+                                var pos2 = start2
+                                var moved2 = false
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    if (e.changes.count { it.pressed } > 1) break
+                                    val c = e.changes.firstOrNull { it.id == id2 } ?: break
+                                    pos2 = c.position
+                                    if (!c.pressed) break
+                                    if ((c.position - start2).getDistance() > slop) {
+                                        moved2 = true
+                                        c.consume()
+                                        break
+                                    }
+                                }
+
+                                if (moved2) {
+                                    isDragging = true
+                                    onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    moveVirtualBy(pos2 - start2, true)
+                                    slideCursorUntilUp(id2, pos2, true)
+                                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    isDragging = false
+                                } else {
+                                    onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    onMouse("mousePressed", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                    onMouse("mouseReleased", virtualCursor.x, virtualCursor.y, "left", null, null)
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(containerSize, imgAspect, inputMode) {
+                        if (inputMode != InputMode.Touch) return@pointerInput
+                        // Single-finger touch gesture model:
+                        //   • Tap                      → left click
+                        //   • Double-tap               → double click
+                        //   • Long-press + lift still  → right click
+                        //   • Long-press + drag        → HOLD left button & drag window!
+                        //   • Double-tap + drag        → HOLD left button & drag window!
+                        //   • Plain 1-finger drag      → move cursor (or HOLD left button if dragLock is ON!)
+                        val slop = viewConfiguration.touchSlop
+                        val longPressMs = viewConfiguration.longPressTimeoutMillis.coerceAtMost(420L)
                         val doubleTapMs = viewConfiguration.doubleTapTimeoutMillis
-                        // Two quick taps only count as a double-tap (or hold-drag)
-                        // when the second lands near the first — otherwise they're
-                        // two independent single taps (e.g. tapping two buttons).
                         val doubleTapRadius = 48.dp.toPx()
 
                         fun send(action: String, p: Offset, button: String) {
@@ -312,13 +512,12 @@ fun ScreenScreen(
                         fun click(p: Offset) {
                             normalize(p, containerSize, imgAspect, scale, offset)?.let { onTap(it.x, it.y) }
                         }
-                        // Drag the given pointer, sending mouseMoved with [button] until lift.
-                        // Returns the last position seen.
                         suspend fun AwaitPointerEventScope.dragUntilUp(id: PointerId, from: Offset, button: String): Offset {
                             var pos = from
                             send("mouseMoved", pos, button)
                             while (true) {
                                 val e = awaitPointerEvent()
+                                if (e.changes.count { it.pressed } > 1) break
                                 val c = e.changes.firstOrNull { it.id == id } ?: break
                                 pos = c.position
                                 if (!c.pressed) break
@@ -329,8 +528,6 @@ fun ScreenScreen(
                         }
 
                         awaitPointerEventScope {
-                            // A second press that landed too far from a tap to be a
-                            // double-tap is carried over and treated as a fresh press.
                             var carried: PointerInputChange? = null
                             while (true) {
                                 val down = carried ?: awaitFirstDown(requireUnconsumed = false)
@@ -340,40 +537,78 @@ fun ScreenScreen(
                                 var pos = startPos
                                 var moved = false
                                 var multi = false
-                                var rightClicked = false
-                                var startTime = down.uptimeMillis
+                                var longPressed = false
+                                val startTime = down.uptimeMillis
                                 var curTime = startTime
 
                                 // ── Phase 1: classify the first press ──────────────
                                 while (true) {
                                     val remaining = longPressMs - (curTime - startTime)
-                                    val e = if (!moved && !rightClicked && remaining > 0)
+                                    val e = if (!moved && !longPressed && remaining > 0)
                                         withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                     else awaitPointerEvent()
 
                                     if (e == null) {
-                                        // Long-press timeout, still down & still → right click.
-                                        send("mousePressed", startPos, "right")
-                                        send("mouseReleased", startPos, "right")
-                                        rightClicked = true
-                                        continue
+                                        longPressed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        break
                                     }
                                     if (e.changes.count { it.pressed } > 1) { multi = true; break }
                                     val c = e.changes.firstOrNull { it.id == id } ?: break
                                     curTime = c.uptimeMillis
                                     pos = c.position
                                     if (!c.pressed) break
-                                    if (!moved && (c.position - startPos).getDistance() > slop) moved = true
-                                    if (moved) break
+                                    if (!moved && (c.position - startPos).getDistance() > slop) {
+                                        moved = true
+                                        c.consume()
+                                        break
+                                    }
                                 }
 
-                                // Multi-finger → let the pan/scroll handlers take over.
                                 if (multi) continue
-                                if (rightClicked) continue
+
+                                if (longPressed) {
+                                    // Long-press armed: lift without moving → right click; move → HOLD LEFT & DRAG!
+                                    var dragStarted = false
+                                    var dragPos = startPos
+                                    while (true) {
+                                        val e = awaitPointerEvent()
+                                        if (e.changes.count { it.pressed } > 1) break
+                                        val c = e.changes.firstOrNull { it.id == id } ?: break
+                                        dragPos = c.position
+                                        if (!c.pressed) break
+                                        if (!dragStarted && (c.position - startPos).getDistance() > slop) {
+                                            dragStarted = true
+                                            isDragging = true
+                                            send("mousePressed", startPos, "left")
+                                            send("mouseMoved", dragPos, "left")
+                                            c.consume()
+                                        } else if (dragStarted) {
+                                            send("mouseMoved", dragPos, "left")
+                                            c.consume()
+                                        }
+                                    }
+                                    if (dragStarted) {
+                                        send("mouseReleased", dragPos, "left")
+                                        isDragging = false
+                                    } else {
+                                        send("mousePressed", startPos, "right")
+                                        send("mouseReleased", startPos, "right")
+                                    }
+                                    continue
+                                }
 
                                 if (moved) {
-                                    // PLAIN DRAG → move the cursor only, no button held.
-                                    dragUntilUp(id, pos, "none")
+                                    if (dragLock) {
+                                        isDragging = true
+                                        send("mousePressed", startPos, "left")
+                                        val end = dragUntilUp(id, pos, "left")
+                                        send("mouseReleased", end, "left")
+                                        isDragging = false
+                                        dragLock = false
+                                    } else {
+                                        dragUntilUp(id, pos, "none")
+                                    }
                                     continue
                                 }
 
@@ -389,41 +624,39 @@ fun ScreenScreen(
                                 }
 
                                 if (second == null) {
-                                    // SINGLE TAP → left click.
                                     click(startPos)
                                     continue
                                 }
                                 if ((second.position - startPos).getDistance() > doubleTapRadius) {
-                                    // Second press is elsewhere on the screen: two
-                                    // separate single taps, NOT a double-tap. Click the
-                                    // first and reprocess the second as a fresh press —
-                                    // this used to become a hold-drag that left the
-                                    // remote button pressed.
                                     click(startPos)
                                     carried = second
                                     continue
                                 }
 
-                                // Second press began: quick lift → double click; move → hold-drag.
                                 val id2 = second.id
                                 val start2 = second.position
                                 var pos2 = start2
                                 var moved2 = false
                                 while (true) {
                                     val e = awaitPointerEvent()
+                                    if (e.changes.count { it.pressed } > 1) break
                                     val c = e.changes.firstOrNull { it.id == id2 } ?: break
                                     pos2 = c.position
                                     if (!c.pressed) break
-                                    if ((c.position - start2).getDistance() > slop) { moved2 = true; break }
+                                    if ((c.position - start2).getDistance() > slop) {
+                                        moved2 = true
+                                        c.consume()
+                                        break
+                                    }
                                 }
 
                                 if (moved2) {
-                                    // DOUBLE-TAP-DRAG → hold left button while dragging.
+                                    isDragging = true
                                     send("mousePressed", start2, "left")
                                     val end = dragUntilUp(id2, pos2, "left")
                                     send("mouseReleased", end, "left")
+                                    isDragging = false
                                 } else {
-                                    // DOUBLE TAP → double click.
                                     click(startPos)
                                     click(startPos)
                                 }
@@ -432,32 +665,11 @@ fun ScreenScreen(
                     }
                     .pointerInput(containerSize, imgAspect, inputMode) {
                         detectTransformGestures { _, pan, zoom, _ ->
-                            // 3+ fingers = scroll gesture; never pan/zoom the canvas then.
-                            if (activePointers >= 3) return@detectTransformGestures
-                            if (inputMode == InputMode.Mouse && zoom == 1f) {
-                                val cw = containerSize.width.toFloat()
-                                val ch = containerSize.height.toFloat()
-                                val fitW = if (cw / ch > imgAspect) ch * imgAspect else cw
-                                val fitH = if (cw / ch > imgAspect) ch else cw / imgAspect
-                                
-                                val dx = pan.x / (fitW * scale)
-                                val dy = pan.y / (fitH * scale)
-                                
-                                virtualCursor = Offset(
-                                    virtualCursor.x + dx,
-                                    virtualCursor.y + dy
-                                )
-
-                                // Edge-panning is handled by a continuous frame-driven loop
-                                // (see LaunchedEffect below) for smooth gliding, instead of
-                                // discrete per-event hops.
-
-                                // Provide absolute host position based on virtual cursor
-                                onMouse("mouseMoved", virtualCursor.x, virtualCursor.y, "none", null, null)
-                            } else {
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offset = if (scale <= 1.01f) Offset.Zero else offset + pan
-                            }
+                            // Only 2-finger gestures zoom/pan the viewport; 1-finger is mouse/touch
+                            // control and 3+ fingers is wheel scroll.
+                            if (activePointers != 2) return@detectTransformGestures
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            offset = if (scale <= 1.01f) Offset.Zero else offset + pan
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -506,6 +718,24 @@ fun ScreenScreen(
 
                 if (!everLoaded || currentFrame == null) {
                     WaitingOverlay(everLoaded)
+                }
+            }
+
+            // Visual indicator when left button is held / dragging a window
+            if (isDragging || dragLock) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = if (isDragging) "拖拽中…" else if (inputMode == InputMode.Mouse) "左键已按住 · 滑动拖拽" else "拖拽已就绪 · 滑动拖拽",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                 }
             }
 
@@ -614,6 +844,17 @@ fun ScreenScreen(
                                 )
                             }
                             IconButton(
+                                onClick = toggleDragLock,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.PanTool,
+                                    "按住左键拖拽",
+                                    tint = if (dragLock || isDragging) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
                                 onClick = { showFullscreenKeyboard = !showFullscreenKeyboard },
                                 modifier = Modifier.size(36.dp),
                             ) {
@@ -667,6 +908,8 @@ fun ScreenScreen(
             ControlBar(
                 inputMode = inputMode,
                 onModeChange = { onSetMouseMode(it == InputMode.Mouse) },
+                dragLock = dragLock || isDragging,
+                onToggleDragLock = toggleDragLock,
                 autoRefresh = autoRefresh,
                 isFullscreen = isFullscreen,
                 onToggleFullscreen = onToggleFullscreen,
@@ -738,6 +981,8 @@ private fun OverlayChip(label: String, onClick: () -> Unit) {
 private fun ControlBar(
     inputMode: InputMode,
     onModeChange: (InputMode) -> Unit,
+    dragLock: Boolean,
+    onToggleDragLock: () -> Unit,
     autoRefresh: Boolean,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
@@ -805,6 +1050,13 @@ private fun ControlBar(
                     Icon(
                         if (inputMode == InputMode.Touch) Icons.Filled.TouchApp else Icons.Filled.Mouse,
                         "切换触控/鼠标模式"
+                    )
+                }
+                IconButton(onClick = onToggleDragLock, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.PanTool,
+                        "按住左键拖拽",
+                        tint = if (dragLock) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(40.dp)) {

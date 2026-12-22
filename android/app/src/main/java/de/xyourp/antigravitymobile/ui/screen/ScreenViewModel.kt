@@ -164,7 +164,28 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
+    @Volatile private var lastMoveSentMs: Long = 0L
+
     fun mouse(type: String, nx: Float, ny: Float, button: String = "none", dx: Float? = null, dy: Float? = null) {
+        val now = android.os.SystemClock.uptimeMillis()
+        // Throttle high-frequency pointer moves to ~40Hz so dragging stays silky smooth without backlog;
+        // press/release events are NEVER throttled.
+        if (type == "mouseMoved" && now - lastMoveSentMs < 25L) return
+        if (type == "mouseMoved") lastMoveSentMs = now
+
+        val token = repo.socket.deviceToken()
+        val wsPayload = buildString {
+            append("""{"action":"mouse","type":"""").append(type)
+            append("""","x":""").append(nx.toDouble())
+            append(""","y":""").append(ny.toDouble())
+            append(""","button":"""").append(button)
+            append("""","token":"""").append(token.replace("\"", ""))
+            append(""""}""")
+        }
+        // Prefer the open WebSocket (strict FIFO TCP order + <10ms latency for smooth window dragging).
+        if (repo.socket.send(wsPayload)) return
+
+        // Fallback to HTTP queue when WS is temporarily reconnecting.
         mouseQueue.trySend(MouseEvent(type, nx.toDouble(), ny.toDouble(), button, dx?.toDouble(), dy?.toDouble()))
     }
 

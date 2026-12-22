@@ -1,27 +1,101 @@
-//! Native input injection (multi-monitor aware) via `enigo` + Win32 `SetCursorPos`.
+//! Native input injection (multi-monitor aware) via Win32 `SendInput`
+//! (`MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`) + `enigo`.
 //!
-//! Why Win32 `SetCursorPos` for pointer positioning on Windows?
-//! `enigo 0.2`'s `Coordinate::Abs` uses `MOUSEEVENTF_ABSOLUTE` without
-//! `MOUSEEVENTF_VIRTUALDESK`, which clamps cursor movement to the primary
-//! display only. Using `SetCursorPos(mon.x + local_x, mon.y + local_y)` places
-//! the cursor accurately on ANY monitor (including secondary / negative-offset
-//! displays), followed by a 0-delta relative move so listeners see a real
-//! mouse-move event, and `enigo` handles button presses, wheel, and keyboard.
+//! Why Win32 `SendInput` with `MOUSEEVENTF_VIRTUALDESK`?
+//! 1. `enigo 0.2`'s `Coordinate::Abs` omits `MOUSEEVENTF_VIRTUALDESK`, clamping
+//!    movement to the primary display only.
+//! 2. `SetCursorPos` alone does not always drive Windows' modal titlebar drag
+//!    loop (`WM_SYSCOMMAND` / `SC_MOVE`) reliably.
+//! 3. `SendInput` with `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`
+//!    maps physical virtual-desktop coordinates across ALL monitors (including
+//!    negative offsets) and natively drives window dragging, resizing, and D&D.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use enigo::{
-    Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings,
+    Axis, Button, Direction, Enigo, Key, Keyboard, Mouse, Settings,
 };
 use tokio::sync::broadcast;
 
 use crate::protocol::{InputCommand, MonitorInfo};
 
 #[cfg(windows)]
-#[link(name = "user32")]
-extern "system" {
-    fn SetCursorPos(x: i32, y: i32) -> i32;
+mod win_mouse {
+    use std::mem::size_of;
+
+    const INPUT_MOUSE: u32 = 0;
+    const MOUSEEVENTF_MOVE: u32 = 0x0001;
+    const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
+    const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MOUSEINPUT {
+        dx: i32,
+        dy: i32,
+        mouse_data: u32,
+        dw_flags: u32,
+        time: u32,
+        dw_extra_info: usize,
+    }
+
+    // MOUSEINPUT is the largest variant of the Win32 INPUT union (32 bytes on x64, 24 bytes on x86),
+    // so this struct has the exact ABI size and alignment of Win32 INPUT (40 bytes on x64, 28 on x86).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct INPUT {
+        r#type: u32,
+        mi: MOUSEINPUT,
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    const _: () = assert!(size_of::<INPUT>() == 40);
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn SendInput(c_inputs: u32, p_inputs: *const INPUT, cb_size: i32) -> u32;
+        fn SetCursorPos(x: i32, y: i32) -> i32;
+    }
+
+    /// Move the OS cursor to virtual-desktop physical pixel `(abs_x, abs_y)` using
+    /// hardware-level `SendInput` with `MOUSEEVENTF_VIRTUALDESK`.
+    pub fn move_virtual_desktop(abs_x: i32, abs_y: i32) {
+        unsafe {
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN) as i64;
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN) as i64;
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN) as i64;
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN) as i64;
+
+            if vw > 1 && vh > 1 {
+                let nx = (((abs_x as i64 - vx) * 65535 + (vw - 1) / 2) / (vw - 1))
+                    .clamp(0, 65535) as i32;
+                let ny = (((abs_y as i64 - vy) * 65535 + (vh - 1) / 2) / (vh - 1))
+                    .clamp(0, 65535) as i32;
+                let input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    mi: MOUSEINPUT {
+                        dx: nx,
+                        dy: ny,
+                        mouse_data: 0,
+                        dw_flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                        time: 0,
+                        dw_extra_info: 0,
+                    },
+                };
+                if SendInput(1, &input, size_of::<INPUT>() as i32) == 1 {
+                    return;
+                }
+            }
+            SetCursorPos(abs_x, abs_y);
+        }
+    }
 }
 
 /// Start the input executor. Reads the active monitor's virtual-desktop bounds
@@ -60,7 +134,7 @@ pub fn spawn(
             };
 
             let fallback = enigo.main_display().unwrap_or((1920, 1080));
-            log::info!("input ready (multi-monitor virtual-desktop mapping)");
+            log::info!("input ready (multi-monitor virtual-desktop SendInput mapping)");
 
             while let Ok(cmd) = rx.recv() {
                 let (ox, oy, w, h) = active_bounds(&monitors, &active_monitor, fallback);
@@ -96,17 +170,14 @@ fn to_abs_on_monitor(n: f64, origin: i32, span: i32) -> i32 {
 fn move_pointer_virtual(enigo: &mut Enigo, abs_x: i32, abs_y: i32) -> Result<(), String> {
     #[cfg(windows)]
     {
-        unsafe {
-            SetCursorPos(abs_x, abs_y);
-        }
-        // Emit a zero-delta relative move so foreground apps update hover state.
-        let _ = enigo.move_mouse(0, 0, Coordinate::Rel);
+        let _ = enigo;
+        win_mouse::move_virtual_desktop(abs_x, abs_y);
         Ok(())
     }
     #[cfg(not(windows))]
     {
         enigo
-            .move_mouse(abs_x, abs_y, Coordinate::Abs)
+            .move_mouse(abs_x, abs_y, enigo::Coordinate::Abs)
             .map_err(|e| e.to_string())
     }
 }
@@ -171,7 +242,6 @@ fn dispatch(
         InputCommand::Text { text } => {
             enigo.text(text).map_err(|e| e.to_string())?;
         }
-        // Stream/monitor control commands are handled in server.rs
         InputCommand::Video { .. } | InputCommand::Monitor { .. } => {}
     }
     Ok(())

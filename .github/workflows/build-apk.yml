@@ -42,11 +42,11 @@ jobs:
       - name: Rename APK with Version and Run Number
         run: |
           mkdir -p dist-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/AntigravityMobile-v1.3.0-run${{ github.run_number }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/AntigravityMobile-v1.4.0-run${{ github.run_number }}.apk"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: AntigravityMobile-v1.3.0-run${{ github.run_number }}-APK
+          name: AntigravityMobile-v1.4.0-run${{ github.run_number }}-APK
           path: dist-apk/*.apk
           retention-days: 30

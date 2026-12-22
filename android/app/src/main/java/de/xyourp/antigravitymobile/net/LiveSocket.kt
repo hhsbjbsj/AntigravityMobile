@@ -165,9 +165,11 @@ class LiveSocket(private val scope: CoroutineScope) {
         return everOpen
     }
 
-    fun send(text: String) {
-        webSocket?.send(text)
+    fun send(text: String): Boolean {
+        return webSocket?.send(text) == true
     }
+
+    fun deviceToken(): String = current?.deviceToken.orEmpty()
 
     private fun emit(text: String) {
         runCatching {

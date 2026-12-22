@@ -2889,6 +2889,24 @@ wss.on('connection', (ws) => {
                 // CDP command injection
                 const result = await CDP.injectAndSubmit(msg.text);
                 ws.send(JSON.stringify({ event: 'inject_result', data: result }));
+            } else if (msg.action === 'mouse') {
+                // Low-latency ordered mouse input over WebSocket (used for smooth window dragging)
+                if (!Pairing.isPaired(msg.token)) return;
+                const nx = Number(msg.x), ny = Number(msg.y);
+                const type = String(msg.type || '');
+                const button = String(msg.button || 'left');
+                if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+                if (HelperBridge.isConnected()) {
+                    if (type === 'mouseMoved') {
+                        HelperBridge.sendInput({ type: 'move', x: nx, y: ny });
+                    } else if (type === 'mousePressed') {
+                        HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button, down: true });
+                    } else if (type === 'mouseReleased') {
+                        HelperBridge.sendInput({ type: 'button', x: nx, y: ny, button, down: false });
+                    }
+                } else {
+                    CDP.dispatchMouse(type, nx, ny, button || 'none').catch(() => {});
+                }
             } else if (msg.action === 'screenshot') {
                 // Request screenshot
                 const base64 = await CDP.captureScreenshot();
