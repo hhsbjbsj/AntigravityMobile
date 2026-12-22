@@ -1,25 +1,39 @@
-//! Native input injection (Phase 4) via RustDesk's `enigo` crate (SendInput on
-//! Windows). Consumes `InputCommand`s from the hub and drives the real OS:
-//! absolute mouse, buttons, wheel, and keyboard **with modifier chords** (the
-//! sticky chip row → Ctrl+C, Alt+Tab, Win, F-keys, …).
+//! Native input injection (multi-monitor aware) via `enigo` + Win32 `SetCursorPos`.
 //!
-//! enigo is synchronous and `!Send` across awaits, so it lives on its own
-//! thread fed by a std mpsc channel; a tiny async task forwards the broadcast
-//! into it.
+//! Why Win32 `SetCursorPos` for pointer positioning on Windows?
+//! `enigo 0.2`'s `Coordinate::Abs` uses `MOUSEEVENTF_ABSOLUTE` without
+//! `MOUSEEVENTF_VIRTUALDESK`, which clamps cursor movement to the primary
+//! display only. Using `SetCursorPos(mon.x + local_x, mon.y + local_y)` places
+//! the cursor accurately on ANY monitor (including secondary / negative-offset
+//! displays), followed by a 0-delta relative move so listeners see a real
+//! mouse-move event, and `enigo` handles button presses, wheel, and keyboard.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 
 use enigo::{
     Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings,
 };
 use tokio::sync::broadcast;
 
-use crate::protocol::InputCommand;
+use crate::protocol::{InputCommand, MonitorInfo};
 
-/// Start the input executor. `width`/`height` are the captured display size used
-/// to map normalised (0..1) coordinates to absolute pixels; 0 means "ask enigo".
-pub fn spawn(mut input_rx: broadcast::Receiver<InputCommand>, width: u32, height: u32) {
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+}
+
+/// Start the input executor. Reads the active monitor's virtual-desktop bounds
+/// dynamically on every mouse event so switching monitors immediately re-maps
+/// normalized (0..1) coordinates onto the newly selected display.
+pub fn spawn(
+    mut input_rx: broadcast::Receiver<InputCommand>,
+    monitors: Arc<RwLock<Vec<MonitorInfo>>>,
+    active_monitor: Arc<AtomicUsize>,
+) {
     let (tx, rx) = std::sync::mpsc::channel::<InputCommand>();
 
-    // Async forwarder: broadcast -> std mpsc (so the executor thread can block).
     tokio::spawn(async move {
         loop {
             match input_rx.recv().await {
@@ -45,16 +59,12 @@ pub fn spawn(mut input_rx: broadcast::Receiver<InputCommand>, width: u32, height
                 }
             };
 
-            // Resolve the coordinate space for normalised->absolute mapping.
-            let (w, h) = if width > 0 && height > 0 {
-                (width as i32, height as i32)
-            } else {
-                enigo.main_display().unwrap_or((1920, 1080))
-            };
-            log::info!("input ready: mapping over {w}x{h}");
+            let fallback = enigo.main_display().unwrap_or((1920, 1080));
+            log::info!("input ready (multi-monitor virtual-desktop mapping)");
 
             while let Ok(cmd) = rx.recv() {
-                if let Err(e) = dispatch(&mut enigo, &cmd, w, h) {
+                let (ox, oy, w, h) = active_bounds(&monitors, &active_monitor, fallback);
+                if let Err(e) = dispatch(&mut enigo, &cmd, ox, oy, w, h) {
                     log::debug!("input dispatch error: {e}");
                 }
             }
@@ -62,22 +72,67 @@ pub fn spawn(mut input_rx: broadcast::Receiver<InputCommand>, width: u32, height
         .expect("spawn input thread");
 }
 
-fn to_abs(n: f64, span: i32) -> i32 {
-    ((n * span as f64).round() as i32).clamp(0, span - 1)
+fn active_bounds(
+    monitors: &Arc<RwLock<Vec<MonitorInfo>>>,
+    active_monitor: &Arc<AtomicUsize>,
+    fallback: (i32, i32),
+) -> (i32, i32, i32, i32) {
+    let idx = active_monitor.load(Ordering::Relaxed);
+    if let Ok(list) = monitors.read() {
+        if let Some(m) = list.get(idx).or_else(|| list.first()) {
+            if m.width > 0 && m.height > 0 {
+                return (m.x, m.y, m.width as i32, m.height as i32);
+            }
+        }
+    }
+    (0, 0, fallback.0, fallback.1)
 }
 
-fn dispatch(enigo: &mut Enigo, cmd: &InputCommand, w: i32, h: i32) -> Result<(), String> {
+fn to_abs_on_monitor(n: f64, origin: i32, span: i32) -> i32 {
+    let local = ((n * span as f64).round() as i32).clamp(0, (span - 1).max(0));
+    origin + local
+}
+
+fn move_pointer_virtual(enigo: &mut Enigo, abs_x: i32, abs_y: i32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        unsafe {
+            SetCursorPos(abs_x, abs_y);
+        }
+        // Emit a zero-delta relative move so foreground apps update hover state.
+        let _ = enigo.move_mouse(0, 0, Coordinate::Rel);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        enigo
+            .move_mouse(abs_x, abs_y, Coordinate::Abs)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn dispatch(
+    enigo: &mut Enigo,
+    cmd: &InputCommand,
+    ox: i32,
+    oy: i32,
+    w: i32,
+    h: i32,
+) -> Result<(), String> {
     match cmd {
         InputCommand::Move { x, y } => {
-            enigo
-                .move_mouse(to_abs(*x, w), to_abs(*y, h), Coordinate::Abs)
-                .map_err(|e| e.to_string())?;
+            move_pointer_virtual(
+                enigo,
+                to_abs_on_monitor(*x, ox, w),
+                to_abs_on_monitor(*y, oy, h),
+            )?;
         }
         InputCommand::Button { x, y, button, down } => {
-            // Land the pointer first so the click hits where the phone pointed.
-            enigo
-                .move_mouse(to_abs(*x, w), to_abs(*y, h), Coordinate::Abs)
-                .map_err(|e| e.to_string())?;
+            move_pointer_virtual(
+                enigo,
+                to_abs_on_monitor(*x, ox, w),
+                to_abs_on_monitor(*y, oy, h),
+            )?;
             let b = match button.as_str() {
                 "right" => Button::Right,
                 "middle" => Button::Middle,
@@ -87,8 +142,6 @@ fn dispatch(enigo: &mut Enigo, cmd: &InputCommand, w: i32, h: i32) -> Result<(),
             enigo.button(b, dir).map_err(|e| e.to_string())?;
         }
         InputCommand::Scroll { dy, .. } => {
-            // Phone delta is pixel-ish and positive = scroll page down, which is
-            // also enigo's positive vertical direction. ~40px per wheel notch.
             let lines = (dy / 40.0).round() as i32;
             let lines = if lines == 0 && *dy != 0.0 {
                 if *dy > 0.0 { 1 } else { -1 }
@@ -118,8 +171,8 @@ fn dispatch(enigo: &mut Enigo, cmd: &InputCommand, w: i32, h: i32) -> Result<(),
         InputCommand::Text { text } => {
             enigo.text(text).map_err(|e| e.to_string())?;
         }
-        // Stream-control command, handled in the WS server — never reaches here.
-        InputCommand::Video { .. } => {}
+        // Stream/monitor control commands are handled in server.rs
+        InputCommand::Video { .. } | InputCommand::Monitor { .. } => {}
     }
     Ok(())
 }
@@ -158,7 +211,6 @@ fn map_key(name: &str) -> Option<Key> {
         "Shift" => Key::Shift,
         "Meta" | "Win" | "Super" => Key::Meta,
         other => {
-            // Single Unicode character (e.g. "a", "c", "/", "1").
             let mut chars = other.chars();
             let c = chars.next()?;
             if chars.next().is_none() {

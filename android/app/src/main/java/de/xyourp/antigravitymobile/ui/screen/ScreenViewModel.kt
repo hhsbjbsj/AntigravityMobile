@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
+import de.xyourp.antigravitymobile.net.MonitorInfo
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -27,6 +30,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     private val _auto = MutableStateFlow(true)
     val autoRefresh: StateFlow<Boolean> = _auto.asStateFlow()
+
+    private val _monitors = MutableStateFlow<List<MonitorInfo>>(emptyList())
+    val monitors: StateFlow<List<MonitorInfo>> = _monitors.asStateFlow()
+
+    private val _activeMonitor = MutableStateFlow(0)
+    val activeMonitor: StateFlow<Int> = _activeMonitor.asStateFlow()
 
     private val _active = MutableStateFlow(false)
 
@@ -49,6 +58,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
             }
         }
 
+        repo.socket.events.onEach { msg ->
+            if (msg.event == "monitors_changed") {
+                loadMonitors()
+            }
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch {
             while (true) {
                 if (_active.value && _auto.value) {
@@ -62,6 +77,33 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     fun setActive(b: Boolean) {
         _active.value = b
         updateWatching()
+        if (b) loadMonitors()
+    }
+
+    fun loadMonitors() {
+        viewModelScope.launch {
+            runCatching { repo.api.screenMonitors() }.onSuccess { resp ->
+                if (resp.monitors.isNotEmpty()) {
+                    _monitors.value = resp.monitors
+                }
+                _activeMonitor.value = resp.activeMonitor
+            }
+        }
+    }
+
+    fun selectMonitor(index: Int) {
+        _activeMonitor.value = index
+        viewModelScope.launch {
+            runCatching { repo.api.selectMonitor(index) }
+                .onSuccess { resp ->
+                    if (resp.monitors.isNotEmpty()) _monitors.value = resp.monitors
+                    _activeMonitor.value = resp.activeMonitor
+                }
+                .onFailure {
+                    _errors.tryEmit("切换显示器失败，请确认桌面助手正在运行")
+                    loadMonitors()
+                }
+        }
     }
 
     fun setMouseMode(b: Boolean) {
@@ -82,6 +124,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun refreshNow() {
         repo.socket.send("""{"action":"watch_screen"}""")
+        loadMonitors()
     }
 
     fun click(nx: Float, ny: Float) = input { repo.api.screenClick(nx.toDouble(), ny.toDouble()) }

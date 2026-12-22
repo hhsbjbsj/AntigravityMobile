@@ -305,6 +305,26 @@ data class QuotaResponse(
 class UploadPart(val name: String, val mime: String?, val bytes: ByteArray)
 
 @Serializable
+data class MonitorInfo(
+    val index: Int = 0,
+    val name: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val x: Int = 0,
+    val y: Int = 0,
+    val primary: Boolean = false,
+)
+
+@Serializable
+data class MonitorsResponse(
+    val connected: Boolean = false,
+    val activeMonitor: Int = 0,
+    val monitors: List<MonitorInfo> = emptyList(),
+    val success: Boolean = true,
+    val error: String? = null,
+)
+
+@Serializable
 data class ClipboardResponse(val text: String = "", val error: String? = null)
 
 @Serializable

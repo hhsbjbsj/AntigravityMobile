@@ -95,6 +95,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val cursorTilt by screenVm.cursorTilt.collectAsStateWithLifecycle()
     val cursorOffsetY by screenVm.cursorOffsetY.collectAsStateWithLifecycle()
     val isMouseMode by screenVm.isMouseMode.collectAsStateWithLifecycle()
+    val monitors by screenVm.monitors.collectAsStateWithLifecycle()
+    val activeMonitor by screenVm.activeMonitor.collectAsStateWithLifecycle()
+    var screenFullscreen by remember { mutableStateOf(false) }
 
     var tab by remember { mutableStateOf(Tab.Chat) }
     // Restore the last-opened tab once on launch (waits for the first real
@@ -115,6 +118,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     LaunchedEffect(tab) {
         screenVm.setActive(tab == Tab.Screen)
         sessionVm.setScreenActive(tab == Tab.Screen)
+        if (tab != Tab.Screen) screenFullscreen = false
         if (tabRestored) repo.saveLastTab(tab.name)
     }
 
@@ -140,50 +144,56 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
         }
     }
 
+    val isImmersiveScreen = tab == Tab.Screen && screenFullscreen
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            session.workspaceName ?: "Antigravity",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            if (!isImmersiveScreen) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                session.workspaceName ?: "Antigravity",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            AgentStatusLabel(session.agentStatus)
+                        }
+                    },
+                    actions = {
+                        SourceToggle(
+                            preference = session.sourcePreference,
+                            appAvailable = session.sources.any { it.id == "app" && it.available },
+                            ideAvailable = session.sources.any { it.id == "ide" && it.available },
+                            onSelect = { sessionVm.setSource(it) },
+                            // IDE not running → pick a folder to launch it in.
+                            onOpenIdePicker = { showIdePicker = true },
                         )
-                        AgentStatusLabel(session.agentStatus)
-                    }
-                },
-                actions = {
-                    SourceToggle(
-                        preference = session.sourcePreference,
-                        appAvailable = session.sources.any { it.id == "app" && it.available },
-                        ideAvailable = session.sources.any { it.id == "ide" && it.available },
-                        onSelect = { sessionVm.setSource(it) },
-                        // IDE not running → pick a folder to launch it in.
-                        onOpenIdePicker = { showIdePicker = true },
-                    )
-                    IconButton(onClick = { showConvPicker = true }) {
-                        Icon(Icons.Filled.Add, "在项目中新建 2.0 对话")
-                    }
-                    IconButton(onClick = { sessionVm.loadQuota(); showUsageSheet = true }) {
-                        Icon(Icons.Filled.BarChart, "用量")
-                    }
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "设置") }
-                },
-            )
+                        IconButton(onClick = { showConvPicker = true }) {
+                            Icon(Icons.Filled.Add, "在项目中新建 2.0 对话")
+                        }
+                        IconButton(onClick = { sessionVm.loadQuota(); showUsageSheet = true }) {
+                            Icon(Icons.Filled.BarChart, "用量")
+                        }
+                        IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "设置") }
+                    },
+                )
+            }
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(tab == Tab.Chat, { tab = Tab.Chat }, icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, label = { Text(Tab.Chat.label) })
-                NavigationBarItem(tab == Tab.Files, { tab = Tab.Files }, icon = { Icon(Icons.Filled.Folder, null) }, label = { Text(Tab.Files.label) })
-                NavigationBarItem(tab == Tab.Git, { tab = Tab.Git }, icon = { Icon(Icons.Filled.CallSplit, null) }, label = { Text(Tab.Git.label) })
-                NavigationBarItem(tab == Tab.Screen, { tab = Tab.Screen }, icon = { Icon(Icons.Filled.Cast, null) }, label = { Text(Tab.Screen.label) })
+            if (!isImmersiveScreen) {
+                NavigationBar {
+                    NavigationBarItem(tab == Tab.Chat, { tab = Tab.Chat }, icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, label = { Text(Tab.Chat.label) })
+                    NavigationBarItem(tab == Tab.Files, { tab = Tab.Files }, icon = { Icon(Icons.Filled.Folder, null) }, label = { Text(Tab.Files.label) })
+                    NavigationBarItem(tab == Tab.Git, { tab = Tab.Git }, icon = { Icon(Icons.Filled.CallSplit, null) }, label = { Text(Tab.Git.label) })
+                    NavigationBarItem(tab == Tab.Screen, { tab = Tab.Screen }, icon = { Icon(Icons.Filled.Cast, null) }, label = { Text(Tab.Screen.label) })
+                }
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(if (isImmersiveScreen) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.Chat -> ChatScreen(vm = chatVm)
                 Tab.Files -> Column(Modifier.fillMaxSize()) {
@@ -225,6 +235,11 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     cursorTilt = cursorTilt,
                     cursorOffsetY = cursorOffsetY,
                     isMouseMode = isMouseMode,
+                    monitors = monitors,
+                    activeMonitor = activeMonitor,
+                    isFullscreen = screenFullscreen,
+                    onSelectMonitor = { screenVm.selectMonitor(it) },
+                    onToggleFullscreen = { screenFullscreen = !screenFullscreen },
                     onSetMouseMode = { screenVm.setMouseMode(it) },
                     onTap = { x, y -> screenVm.click(x, y) },
                     onMouse = { type, x, y, button, dx, dy -> screenVm.mouse(type, x, y, button, dx, dy) },

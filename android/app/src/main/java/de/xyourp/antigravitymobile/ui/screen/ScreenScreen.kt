@@ -1,5 +1,10 @@
 package de.xyourp.antigravitymobile.ui.screen
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -17,12 +22,16 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mouse
@@ -30,6 +39,8 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
@@ -48,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -65,10 +76,20 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.painterResource
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.withTimeoutOrNull
 import de.xyourp.antigravitymobile.R
+import de.xyourp.antigravitymobile.net.MonitorInfo
 
 enum class InputMode { Touch, Mouse }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun ScreenScreen(
@@ -79,6 +100,11 @@ fun ScreenScreen(
     cursorTilt: Float,
     cursorOffsetY: Float,
     isMouseMode: Boolean,
+    monitors: List<MonitorInfo>,
+    activeMonitor: Int,
+    isFullscreen: Boolean,
+    onSelectMonitor: (Int) -> Unit,
+    onToggleFullscreen: () -> Unit,
     onSetMouseMode: (Boolean) -> Unit,
     onTap: (Float, Float) -> Unit,
     onMouse: (String, Float, Float, String, Float?, Float?) -> Unit,
@@ -89,6 +115,55 @@ fun ScreenScreen(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    var preferLandscape by remember { mutableStateOf(true) }
+    var hudExpanded by remember { mutableStateOf(true) }
+    var showFullscreenKeyboard by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isFullscreen) {
+        if (showFullscreenKeyboard) {
+            showFullscreenKeyboard = false
+        } else {
+            onToggleFullscreen()
+        }
+    }
+
+    // Manage system bars + orientation cleanly while in fullscreen mode.
+    DisposableEffect(isFullscreen, preferLandscape) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        if (activity != null && window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (isFullscreen) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = if (preferLandscape) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                }
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        onDispose {
+            if (isFullscreen && activity != null && window != null) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    LaunchedEffect(isFullscreen) {
+        if (!isFullscreen) {
+            showFullscreenKeyboard = false
+            hudExpanded = true
+        }
+    }
+
     Column(modifier.fillMaxSize().imePadding()) {
         val inputMode = if (isMouseMode) InputMode.Mouse else InputMode.Touch
         var virtualCursor by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
@@ -432,9 +507,225 @@ fun ScreenScreen(
                     WaitingOverlay(everLoaded)
                 }
             }
+
+            // Floating overlay bar: monitor switcher + zoom reset + fullscreen / HUD controls
+            if (!isFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (monitors.size > 1) {
+                        MonitorSwitcherPill(
+                            monitors = monitors,
+                            activeMonitor = activeMonitor,
+                            onSelect = { idx ->
+                                scale = 1f
+                                offset = Offset.Zero
+                                onSelectMonitor(idx)
+                            },
+                        )
+                    }
+                    if (scale > 1.05f) {
+                        OverlayChip(label = "1x") {
+                            scale = 1f
+                            offset = Offset.Zero
+                        }
+                    }
+                    Surface(
+                        onClick = onToggleFullscreen,
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        contentColor = Color.White,
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Filled.Fullscreen, "全屏", modifier = Modifier.size(18.dp))
+                            Text("全屏", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        }
+                    }
+                }
+            } else {
+                // Fullscreen floating HUD (collapsible so 0 pixels are blocked when desired)
+                if (!hudExpanded) {
+                    Surface(
+                        onClick = { hudExpanded = true },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Tune, "展开控制栏", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (monitors.size > 1) {
+                                MonitorSwitcherPill(
+                                    monitors = monitors,
+                                    activeMonitor = activeMonitor,
+                                    onSelect = { idx ->
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                        onSelectMonitor(idx)
+                                    },
+                                )
+                            }
+                            if (scale > 1.05f) {
+                                OverlayChip(label = "1x") {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                }
+                            }
+                            IconButton(
+                                onClick = { onSetMouseMode(inputMode == InputMode.Touch) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    if (inputMode == InputMode.Touch) Icons.Filled.TouchApp else Icons.Filled.Mouse,
+                                    "切换触控/鼠标",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { showFullscreenKeyboard = !showFullscreenKeyboard },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Keyboard,
+                                    "快捷键盘",
+                                    tint = if (showFullscreenKeyboard) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { preferLandscape = !preferLandscape },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.ScreenRotation,
+                                    "横竖屏切换",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { hudExpanded = false },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowUp,
+                                    "收起浮窗",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.FullscreenExit,
+                                    "退出全屏",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        ControlBar(inputMode, { onSetMouseMode(it == InputMode.Mouse) }, autoRefresh, onScroll, onSubmit, onKey, onToggleAuto, onRefresh)
+        if (!isFullscreen || showFullscreenKeyboard) {
+            ControlBar(
+                inputMode = inputMode,
+                onModeChange = { onSetMouseMode(it == InputMode.Mouse) },
+                autoRefresh = autoRefresh,
+                onScroll = onScroll,
+                onSubmit = onSubmit,
+                onKey = onKey,
+                onToggleAuto = onToggleAuto,
+                onRefresh = onRefresh,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonitorSwitcherPill(
+    monitors: List<MonitorInfo>,
+    activeMonitor: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Black.copy(alpha = 0.62f),
+    ) {
+        Row(
+            Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            monitors.forEachIndexed { i, mon ->
+                val selected = mon.index == activeMonitor
+                Surface(
+                    onClick = { onSelect(mon.index) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                ) {
+                    Text(
+                        text = if (mon.primary) "屏${i + 1}·主" else "屏${i + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayChip(label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.62f),
+        contentColor = Color.White,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

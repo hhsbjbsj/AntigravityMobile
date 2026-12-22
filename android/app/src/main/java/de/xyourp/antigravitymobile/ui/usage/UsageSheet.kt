@@ -49,7 +49,11 @@ private data class ProviderUsage(
 
 private fun providerOf(modelName: String): String = when {
     listOf("credit", "积分").any { modelName.contains(it, true) } -> "AI 积分"
-    listOf("claude", "opus", "sonnet", "haiku", "anthropic").any { modelName.contains(it, true) } -> "Anthropic"
+    listOf("claude", "opus", "sonnet", "haiku", "anthropic").any { modelName.contains(it, true) } -> when {
+        listOf("5-hour", "5h", "5小时").any { modelName.contains(it, true) } -> "Claude / GPT（5小时）"
+        listOf("week", "每周", "本周").any { modelName.contains(it, true) } -> "Claude / GPT（每周）"
+        else -> "Anthropic"
+    }
     listOf("gemini", "neon", "carbon", "helium", "hydrogen", "argon", "orchestrator").any { modelName.contains(it, true) } -> when {
         listOf("5-hour", "5h", "5小时").any { modelName.contains(it, true) } -> "Gemini（5小时）"
         listOf("week", "每周", "本周").any { modelName.contains(it, true) } -> "Gemini（每周）"
@@ -63,7 +67,11 @@ private fun providerOf(modelName: String): String = when {
 
 /** Collapse models into one entry per provider (same-provider models share a quota). */
 private fun groupByProvider(models: List<QuotaModelInfo>): List<ProviderUsage> {
-    val order = listOf("Gemini", "Gemini（5小时）", "Gemini（每周）", "Anthropic", "OpenAI", "5小时配额", "每周配额", "AI 积分", "其他")
+    val order = listOf(
+        "Gemini（5小时）", "Gemini（每周）", "Gemini",
+        "Claude / GPT（5小时）", "Claude / GPT（每周）", "Anthropic",
+        "OpenAI", "5小时配额", "每周配额", "AI 积分", "其他"
+    )
     return models.groupBy { providerOf(it.name) }.map { (provider, list) ->
         // Within a provider the quota is shared; take the most-consumed as representative.
         val remaining = list.minOf { it.remainingPercent }.coerceIn(0, 100)
@@ -170,13 +178,20 @@ private fun ProviderCard(p: ProviderUsage) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        "${p.modelCount} 个模型",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (p.modelCount > 1) {
+                        Text(
+                            "${p.modelCount} 个模型",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                UsageBar(label = "本周", percentUsed = p.used, color = statusColor(p.status))
+                val periodLabel = when {
+                    p.name.contains("5小时") -> "5小时周期"
+                    p.name.contains("每周") -> "本周"
+                    else -> "当前周期"
+                }
+                UsageBar(label = periodLabel, percentUsed = p.used, color = statusColor(p.status))
                 if (!p.resetIn.isNullOrBlank()) {
                     Text("重置倒计时：${p.resetIn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

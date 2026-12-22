@@ -1,20 +1,34 @@
 //! Wire protocol between the Rust helper and the Node bridge over the localhost
 //! WebSocket.
 //!
-//!   Helper -> Node : BINARY messages  = encoded video frames (JPEG for C1).
-//!   Node   -> Helper: TEXT (JSON)      = input commands (this enum).
+//!   Helper -> Node : BINARY messages  = encoded video frames (JPEG / H.264).
+//!   Node   -> Helper: TEXT (JSON)      = input & control commands (`InputCommand`).
 //!
-//! Coordinates are normalised 0.0..=1.0 over the captured (primary) display, so
-//! the phone never needs to know the host resolution — the helper maps them to
-//! absolute pixels for enigo in Phase 4.
+//! Coordinates are normalised 0.0..=1.0 over the currently captured display, so
+//! the phone never needs to know the host resolution or multi-monitor layout.
 
 use serde::{Deserialize, Serialize};
 
-/// One input command from the phone, relayed verbatim by Node.
+/// Geometry of one physical monitor on the host.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    /// Zero-based DXGI display index used by `scrap::Display::all()`.
+    pub index: usize,
+    /// Display name (e.g. `\\.\DISPLAY1` or friendly label).
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Virtual-desktop top-left origin in physical pixels (may be negative).
+    pub x: i32,
+    pub y: i32,
+    pub primary: bool,
+}
+
+/// One input or control command from the phone, relayed verbatim by Node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InputCommand {
-    /// Absolute pointer move to a normalised position.
+    /// Absolute pointer move to a normalised position on the active monitor.
     Move { x: f64, y: f64 },
     /// Mouse button down/up at a normalised position. button = left|right|middle.
     Button {
@@ -44,6 +58,8 @@ pub enum InputCommand {
     /// Switch the outbound video codec for the screen stream: "h264" | "jpeg".
     /// Handled in the WS server (toggles the capture encoder), not the input task.
     Video { codec: String },
+    /// Switch the active captured monitor by index (0..monitors.len()).
+    Monitor { index: usize },
 }
 
 /// Control/status messages the helper may send to Node as TEXT alongside the
@@ -51,12 +67,14 @@ pub enum InputCommand {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum HelperEvent {
-    /// Sent once on connect so Node knows capture geometry and pairing state.
+    /// Sent on connect and whenever the active monitor changes so Node & phone
+    /// know the capture geometry, available monitor list, and pairing state.
     Hello {
         width: u32,
         height: u32,
         monitor: usize,
-        /// Phase 6 fills this; Phase 1 reports null.
+        #[serde(default)]
+        monitors: Vec<MonitorInfo>,
         pairing_code: Option<String>,
     },
 }

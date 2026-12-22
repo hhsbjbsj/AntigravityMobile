@@ -1,14 +1,10 @@
-//! Desktop capture (Phase 2). Uses RustDesk's `scrap` crate — DXGI Desktop
-//! Duplication on Windows — to grab the **whole primary desktop** (not one
-//! window), JPEG-encodes each frame (C1), and pushes it into the frame hub.
-//!
-//! Runs on a dedicated blocking thread (scrap is synchronous). Frames fan out
-//! to connected Node clients via the broadcast channel; if no client is
-//! attached the send is a cheap no-op, so capture self-throttles to the cadence.
+//! Desktop capture (multi-monitor aware). Uses `scrap` (DXGI Desktop
+//! Duplication on Windows) to grab whichever monitor is selected, JPEG/H.264
+//! encodes each frame, and pushes it into the frame hub.
 
 use std::io::ErrorKind::WouldBlock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use image::codecs::jpeg::JpegEncoder;
@@ -17,17 +13,9 @@ use scrap::{Capturer, Display};
 use tokio::sync::broadcast;
 
 use crate::h264::H264;
+use crate::protocol::{HelperEvent, MonitorInfo};
 
-/// Capture geometry, reported to Node in the Hello event.
-#[derive(Clone, Copy)]
-pub struct Geometry {
-    pub width: u32,
-    pub height: u32,
-    pub monitor: usize,
-}
-
-/// Tunables for the capture loop (mirrors the prior CDP screencast: 1600x1000,
-/// q55, ~20fps — keeps bandwidth sane over Tailscale).
+/// Tunables for the capture loop.
 #[derive(Clone, Copy)]
 pub struct CaptureOpts {
     pub max_w: u32,
@@ -38,56 +26,247 @@ pub struct CaptureOpts {
 
 impl Default for CaptureOpts {
     fn default() -> Self {
-        // Capture closer to native so zooming in on the phone reveals real detail
-        // instead of upscaled blur. Higher res + quality costs more bandwidth, but
-        // it's fine over a direct Tailscale link.
         Self { max_w: 2560, max_h: 1600, quality: 62, fps: 20 }
     }
 }
 
-/// Read primary-display geometry without holding a capturer. Used to fill the
-/// Hello event before the capture thread starts.
-pub fn primary_geometry() -> Result<Geometry, String> {
-    let d = Display::primary().map_err(|e| e.to_string())?;
-    Ok(Geometry { width: d.width() as u32, height: d.height() as u32, monitor: 0 })
+#[cfg(windows)]
+mod win_monitors {
+    use std::mem::{size_of, zeroed};
+
+    const MONITORINFOF_PRIMARY: u32 = 1;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct RECT {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+
+    #[repr(C)]
+    struct MONITORINFOEXW {
+        cb_size: u32,
+        rc_monitor: RECT,
+        rc_work: RECT,
+        dw_flags: u32,
+        sz_device: [u16; 32],
+    }
+
+    type MonitorEnumProc =
+        unsafe extern "system" fn(hmonitor: isize, hdc: isize, lprect: *mut RECT, lparam: isize) -> i32;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumDisplayMonitors(
+            hdc: isize,
+            lprc_clip: *const RECT,
+            lpfn_enum: MonitorEnumProc,
+            dw_data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFOEXW) -> i32;
+        fn SetProcessDPIAware() -> i32;
+    }
+
+    pub struct WinMonitorRect {
+        pub device: String,
+        pub x: i32,
+        pub y: i32,
+        pub primary: bool,
+    }
+
+    pub fn enable_dpi_awareness() {
+        unsafe {
+            SetProcessDPIAware();
+        }
+    }
+
+    unsafe extern "system" fn enum_proc(
+        hmonitor: isize,
+        _hdc: isize,
+        _lprect: *mut RECT,
+        lparam: isize,
+    ) -> i32 {
+        let out = &mut *(lparam as *mut Vec<WinMonitorRect>);
+        let mut info: MONITORINFOEXW = zeroed();
+        info.cb_size = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmonitor, &mut info) != 0 {
+            let len = info.sz_device.iter().position(|&c| c == 0).unwrap_or(info.sz_device.len());
+            let device = String::from_utf16_lossy(&info.sz_device[..len]);
+            let r = info.rc_monitor;
+            out.push(WinMonitorRect {
+                device,
+                x: r.left,
+                y: r.top,
+                primary: (info.dw_flags & MONITORINFOF_PRIMARY) != 0,
+            });
+        }
+        1
+    }
+
+    pub fn list_win_monitors() -> Vec<WinMonitorRect> {
+        let mut out = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                0,
+                std::ptr::null(),
+                enum_proc,
+                &mut out as *mut Vec<WinMonitorRect> as isize,
+            );
+        }
+        out
+    }
 }
 
-/// Spawn the capture thread. It owns its Display/Capturer and re-creates them on
-/// error (resolution change, secure desktop, GPU mode switch).
-pub fn spawn(frames_tx: broadcast::Sender<Vec<u8>>, opts: CaptureOpts, h264: Arc<AtomicBool>) {
+pub fn enable_dpi_awareness() {
+    #[cfg(windows)]
+    win_monitors::enable_dpi_awareness();
+}
+
+/// Enumerate all capturable monitors in the exact index order of `scrap::Display::all()`,
+/// enriched with exact Windows virtual-desktop origins `(x, y)` and `primary` flag.
+pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, String> {
+    #[cfg(windows)]
+    {
+        let win_list = win_monitors::list_win_monitors();
+        let dxgi_displays = scrap::dxgi::Displays::new().map_err(|e| e.to_string())?;
+        let mut result = Vec::new();
+        for (idx, d) in dxgi_displays.enumerate() {
+            let raw_name = String::from_utf16_lossy(d.name());
+            let w = d.width().max(0) as u32;
+            let h = d.height().max(0) as u32;
+            let matched = win_list
+                .iter()
+                .find(|m| m.device.eq_ignore_ascii_case(&raw_name))
+                .or_else(|| win_list.get(idx));
+            let (x, y, primary) = match matched {
+                Some(m) => (m.x, m.y, m.primary),
+                None => (0, 0, idx == 0),
+            };
+            result.push(MonitorInfo {
+                index: idx,
+                name: if raw_name.is_empty() {
+                    format!("显示器 {}", idx + 1)
+                } else {
+                    raw_name
+                },
+                width: w,
+                height: h,
+                x,
+                y,
+                primary,
+            });
+        }
+        if result.is_empty() {
+            return Err("no DXGI displays found".into());
+        }
+        Ok(result)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let displays = Display::all().map_err(|e| e.to_string())?;
+        if displays.is_empty() {
+            return Err("no displays found".into());
+        }
+        Ok(displays
+            .into_iter()
+            .enumerate()
+            .map(|(idx, d)| MonitorInfo {
+                index: idx,
+                name: format!("Display {}", idx + 1),
+                width: d.width() as u32,
+                height: d.height() as u32,
+                x: 0,
+                y: 0,
+                primary: idx == 0,
+            })
+            .collect())
+    }
+}
+
+/// Spawn the capture thread. It owns its Display/Capturer, reacts immediately
+/// when `active_monitor` changes, and re-creates on DXGI errors.
+pub fn spawn(
+    frames_tx: broadcast::Sender<Vec<u8>>,
+    events_tx: broadcast::Sender<HelperEvent>,
+    monitors: Arc<RwLock<Vec<MonitorInfo>>>,
+    active_monitor: Arc<AtomicUsize>,
+    opts: CaptureOpts,
+    h264: Arc<AtomicBool>,
+) {
     std::thread::Builder::new()
         .name("capture".into())
         .spawn(move || loop {
-            if let Err(e) = run_once(&frames_tx, opts, &h264) {
+            if let Err(e) = run_once(&frames_tx, &events_tx, &monitors, &active_monitor, opts, &h264) {
                 log::warn!("capture restarting after error: {e}");
+                std::thread::sleep(Duration::from_millis(300));
             }
-            std::thread::sleep(Duration::from_millis(300));
         })
         .expect("spawn capture thread");
 }
 
-/// One capturer lifetime: grab frames until a fatal error bubbles up.
-fn run_once(frames_tx: &broadcast::Sender<Vec<u8>>, opts: CaptureOpts, h264: &AtomicBool) -> Result<(), String> {
-    let display = Display::primary().map_err(|e| e.to_string())?;
+/// One capturer lifetime: grabs frames from the currently selected monitor
+/// until either `active_monitor` changes (clean switch) or a DXGI error occurs.
+fn run_once(
+    frames_tx: &broadcast::Sender<Vec<u8>>,
+    events_tx: &broadcast::Sender<HelperEvent>,
+    monitors: &Arc<RwLock<Vec<MonitorInfo>>>,
+    active_monitor: &Arc<AtomicUsize>,
+    opts: CaptureOpts,
+    h264: &AtomicBool,
+) -> Result<(), String> {
+    // Refresh monitor catalog before opening capturer (handles hot-plug / resolution changes).
+    if let Ok(fresh) = enumerate_monitors() {
+        if let Ok(mut guard) = monitors.write() {
+            *guard = fresh;
+        }
+    }
+
+    let mut displays = Display::all().map_err(|e| e.to_string())?;
+    if displays.is_empty() {
+        return Err("no display available".into());
+    }
+
+    let requested = active_monitor.load(Ordering::Relaxed);
+    let idx = if requested < displays.len() { requested } else { 0 };
+    if idx != requested {
+        active_monitor.store(idx, Ordering::Relaxed);
+    }
+
+    let display = displays.swap_remove(idx);
     let w = display.width();
     let h = display.height();
     let mut cap = Capturer::new(display).map_err(|e| e.to_string())?;
-    log::info!("capture started: {w}x{h}");
+    log::info!("capture started on monitor #{idx}: {w}x{h}");
 
-    // Integer downsample factor so the long side fits the cap (cheap, no resample).
+    // Broadcast updated Hello so Node/phone know the active monitor & dimensions.
+    let mon_list = monitors.read().map(|g| g.clone()).unwrap_or_default();
+    let _ = events_tx.send(HelperEvent::Hello {
+        width: w as u32,
+        height: h as u32,
+        monitor: idx,
+        monitors: mon_list,
+        pairing_code: None,
+    });
+
     let factor = downsample_factor(w as u32, h as u32, opts.max_w, opts.max_h);
     let frame_interval = Duration::from_millis((1000 / opts.fps.max(1)) as u64);
-    // H.264 encoder is created lazily on first use (when the phone enables HD).
     let mut enc: Option<H264> = None;
 
     loop {
+        // React immediately if the user switched monitors from the phone.
+        if active_monitor.load(Ordering::Relaxed) != idx {
+            log::info!("switching capture from monitor #{idx} to #{}", active_monitor.load(Ordering::Relaxed));
+            return Ok(());
+        }
+
         let t0 = Instant::now();
         match cap.frame() {
             Ok(frame) => {
-                // scrap gives BGRA with a row stride that may exceed width*4.
                 let stride = frame.len() / h;
                 if h264.load(Ordering::Relaxed) {
-                    // HD path: downsample to RGB (even dims) and H.264-encode.
                     let (rgb, ow, oh) = downsample_rgb(&frame, w, h, stride, factor, true);
                     if enc.is_none() {
                         match H264::new(opts.fps, 2_500_000) {
@@ -102,12 +281,10 @@ fn run_once(frames_tx: &broadcast::Sender<Vec<u8>>, opts: CaptureOpts, h264: &At
                         }
                     }
                 } else {
-                    enc = None; // drop the encoder when HD is off
+                    enc = None;
                     match encode_jpeg(&frame, w, h, stride, factor, opts.quality) {
                         Ok(mut jpeg) => {
-                            // Tag JPEG frames ('J') so the phone can demux the stream.
                             jpeg.insert(0, 0x4A);
-                            // Err only means "no subscribers" — fine, keep capturing.
                             let _ = frames_tx.send(jpeg);
                         }
                         Err(e) => log::debug!("encode failed: {e}"),
@@ -115,13 +292,11 @@ fn run_once(frames_tx: &broadcast::Sender<Vec<u8>>, opts: CaptureOpts, h264: &At
                 }
             }
             Err(ref e) if e.kind() == WouldBlock => {
-                // No new frame yet — brief wait, then retry without pacing.
                 std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
             Err(e) => return Err(e.to_string()),
         }
-        // Pace to target fps.
         if let Some(rem) = frame_interval.checked_sub(t0.elapsed()) {
             std::thread::sleep(rem);
         }
@@ -136,8 +311,6 @@ fn downsample_factor(w: u32, h: u32, max_w: u32, max_h: u32) -> u32 {
 }
 
 /// BGRA(+stride) -> tightly-packed RGB, integer-downsampled by `factor`.
-/// When `even` is set the output dimensions are rounded down to even numbers
-/// (H.264 / YUV420 requires even width and height).
 fn downsample_rgb(
     src: &[u8],
     w: usize,
@@ -158,7 +331,6 @@ fn downsample_rgb(
         let row = (oy * f) * stride;
         for ox in 0..out_w {
             let p = row + (ox * f) * 4;
-            // scrap is BGRA on Windows.
             rgb.push(src[p + 2]); // R
             rgb.push(src[p + 1]); // G
             rgb.push(src[p]); // B

@@ -1,11 +1,4 @@
-// desktop-helper — full-desktop capture + input helper for Antigravity Mobile.
-//
-// Role (per locked design):
-//   - Top-level launcher: starts scripts/start-bridge.bat and supervises Node.
-//   - Hosts a localhost WebSocket: binary = JPEG frames, JSON = input commands.
-//   - Captures the primary desktop via `scrap` (Phase 2), injects via `enigo` (Phase 4).
-//
-// Phase 1: launcher/supervisor + localhost WS server, with stub input logging.
+// desktop-helper — full-desktop capture + multi-monitor + input helper for Antigravity Mobile.
 
 mod antigravity;
 mod capture;
@@ -16,17 +9,20 @@ mod server;
 mod supervisor;
 
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 
 use server::Hub;
 
 /// Localhost port the helper serves on. Override via HELPER_PORT
 /// (legacy RUSTDESK_HELPER_PORT still honoured).
-/// 47632 avoids 9333 (CDP), 5000 (bridge), 9222 (Edge).
 const DEFAULT_PORT: u16 = 47632;
 
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    // Ensure physical pixel coordinates match DXGI Desktop Duplication across mixed-DPI displays.
+    capture::enable_dpi_awareness();
 
     let port: u16 = std::env::var("HELPER_PORT")
         .or_else(|_| std::env::var("RUSTDESK_HELPER_PORT"))
@@ -35,24 +31,52 @@ async fn main() {
         .unwrap_or(DEFAULT_PORT);
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
 
-    log::info!("desktop-helper starting (phase 4)");
+    log::info!("desktop-helper starting (multi-monitor enabled)");
 
-    let mut hub = Hub::new();
+    let hub = Hub::new();
 
-    // Learn primary-display geometry up front so the Hello event is accurate,
-    // then start whole-desktop capture feeding the frame hub.
-    match capture::primary_geometry() {
-        Ok(geo) => {
-            hub.width = geo.width;
-            hub.height = geo.height;
-            hub.monitor = geo.monitor;
-            capture::spawn(hub.frames_tx.clone(), capture::CaptureOpts::default(), hub.h264.clone());
+    // Enumerate all displays and default to the primary monitor.
+    match capture::enumerate_monitors() {
+        Ok(list) => {
+            let primary_idx = list
+                .iter()
+                .find(|m| m.primary)
+                .map(|m| m.index)
+                .unwrap_or(0);
+            for m in &list {
+                log::info!(
+                    "detected monitor #{}: {} ({}x{} @ {},{}){}",
+                    m.index,
+                    m.name,
+                    m.width,
+                    m.height,
+                    m.x,
+                    m.y,
+                    if m.primary { " [PRIMARY]" } else { "" }
+                );
+            }
+            if let Ok(mut guard) = hub.monitors.write() {
+                *guard = list;
+            }
+            hub.active_monitor.store(primary_idx, Ordering::Relaxed);
+            capture::spawn(
+                hub.frames_tx.clone(),
+                hub.events_tx.clone(),
+                hub.monitors.clone(),
+                hub.active_monitor.clone(),
+                capture::CaptureOpts::default(),
+                hub.h264.clone(),
+            );
         }
         Err(e) => log::error!("no display to capture: {e} (frames disabled)"),
     }
 
-    // Native input executor: maps phone InputCommands to real OS mouse/keyboard.
-    input::spawn(hub.input_tx.subscribe(), hub.width, hub.height);
+    // Native input executor: maps phone InputCommands to real OS mouse/keyboard on the active monitor.
+    input::spawn(
+        hub.input_tx.subscribe(),
+        hub.monitors.clone(),
+        hub.active_monitor.clone(),
+    );
 
     // Bring up the Antigravity 2.0 app with CDP so the Chat tab + source toggle work.
     antigravity::ensure_running();

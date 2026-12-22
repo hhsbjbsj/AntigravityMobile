@@ -2225,6 +2225,33 @@ app.post('/api/screen/click', Pairing.requirePaired, async (req, res) => {
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+// List available desktop monitors and the currently captured monitor index.
+app.get('/api/screen/monitors', (req, res) => {
+    const geom = HelperBridge.getGeometry();
+    const list = HelperBridge.getMonitors();
+    res.json({
+        connected: HelperBridge.isConnected(),
+        activeMonitor: geom?.monitor ?? 0,
+        monitors: list.length > 0
+            ? list
+            : (geom?.width > 0 ? [{ index: geom.monitor ?? 0, name: '主屏幕', width: geom.width, height: geom.height, x: 0, y: 0, primary: true }] : []),
+    });
+});
+
+// Switch active desktop monitor: { index: number }
+app.post('/api/screen/monitor', (req, res) => {
+    try {
+        const index = Number(req.body?.index);
+        if (!Number.isInteger(index) || index < 0) {
+            return res.status(400).json({ success: false, error: '无效的显示器索引' });
+        }
+        const ok = HelperBridge.selectMonitor(index);
+        if (!ok) return res.status(503).json({ success: false, error: '桌面助手未连接' });
+        const list = HelperBridge.getMonitors();
+        res.json({ success: true, activeMonitor: index, monitors: list });
+    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 // Switch the screen video codec: { codec: "h264" | "jpeg" }. The helper toggles
 // its capture encoder; the phone demuxes tagged frames either way.
 app.post('/api/screen/codec', Pairing.requirePaired, (req, res) => {
@@ -2900,6 +2927,14 @@ HelperBridge.helperEvents.on('frame', (buf) => {
             ws.send(buf);
         }
     }
+});
+HelperBridge.helperEvents.on('hello', ({ geometry, monitors }) => {
+    broadcast('monitors_changed', {
+        activeMonitor: geometry?.monitor ?? 0,
+        width: geometry?.width ?? 0,
+        height: geometry?.height ?? 0,
+        monitors: monitors || [],
+    });
 });
 // Fallback: broadcast live CDP screencast frames (tagged 0x4A 'J') when desktop-helper is offline
 CDP.screenEvents.on('frame', (b64) => {

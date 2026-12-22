@@ -219,7 +219,10 @@ function parseAgyUsageJson(json) {
     return models;
 }
 
+let agyUsageUnsupported = false;
+
 async function fetchQuotaViaAgyCli() {
+    if (agyUsageUnsupported) return null;
     const bin = findAgyBinary();
     try {
         const { stdout } = await execFileAsync(bin, ['usage', '--json'], {
@@ -249,8 +252,11 @@ async function fetchQuotaViaAgyCli() {
         }
         return null;
     } catch (e) {
-        // ENOENT means agy CLI is simply not installed — silent fallback to Tier 2 (CDP UI)
-        if (e.code !== 'ENOENT') {
+        const msg = `${e.message || ''} ${e.stderr || ''}`;
+        if (e.code === 'ENOENT' || /unexpected argument|unknown (?:command|subcommand)/i.test(msg)) {
+            // CLI not installed or this build of agy doesn't ship `usage` subcommand — skip silently
+            agyUsageUnsupported = true;
+        } else {
             console.log('[QuotaService] agy usage --json failed:', e.message);
         }
         return null;

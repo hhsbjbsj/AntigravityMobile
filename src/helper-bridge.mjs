@@ -28,6 +28,7 @@ let backoff = 500;
 const MAX_BACKOFF = 10000;
 
 let geometry = { width: 0, height: 0, monitor: 0 };
+let monitors = [];
 let pairingCode = null;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
 
@@ -78,9 +79,12 @@ function connect() {
                 const msg = JSON.parse(data.toString());
                 if (msg.event === 'hello') {
                     geometry = { width: msg.width, height: msg.height, monitor: msg.monitor };
+                    if (Array.isArray(msg.monitors)) {
+                        monitors = msg.monitors;
+                    }
                     pairingCode = msg.pairing_code ?? null;
-                    helperEvents.emit('hello', { geometry, pairingCode });
-                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor ${geometry.monitor})`);
+                    helperEvents.emit('hello', { geometry, monitors, pairingCode });
+                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1})`);
                 }
             } catch (e) { /* ignore malformed control msg */ }
         }
@@ -141,7 +145,15 @@ export function sendKeyPress(key, mods = {}) {
     return a && b;
 }
 
+export function selectMonitor(index) {
+    const idx = Math.max(0, Math.floor(Number(index) || 0));
+    const ok = sendInput({ type: 'monitor', index: idx });
+    if (ok) geometry = { ...geometry, monitor: idx };
+    return ok;
+}
+
 export function isConnected() { return connected; }
 export function getGeometry() { return geometry; }
+export function getMonitors() { return monitors; }
 export function getPairingCode() { return pairingCode; }
 export function getLatestFrame() { return latestFrame; }

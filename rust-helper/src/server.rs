@@ -1,53 +1,56 @@
-//! Localhost WebSocket server (I1). Node connects here as a client.
+//! Localhost WebSocket server. Node connects here as a client.
 //!
-//!   Helper -> Node : BINARY = encoded frames (fed by the capture task, Phase 2).
-//!   Node   -> Helper: TEXT  = JSON `InputCommand`s (dispatched to enigo, Phase 4).
-//!
-//! Bound to 127.0.0.1 only — it is never exposed to the network; the phone talks
-//! to Node on :5000, Node relays to here. Multiple Node reconnects are fine: each
-//! connection subscribes to the shared frame broadcast.
+//!   Helper -> Node : BINARY = encoded frames (JPEG / H.264)
+//!   Helper -> Node : TEXT   = JSON `HelperEvent`s (Hello + monitor switches)
+//!   Node   -> Helper: TEXT  = JSON `InputCommand`s (input / codec / monitor)
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use crate::protocol::{HelperEvent, InputCommand, MonitorInfo};
 
-use crate::protocol::{HelperEvent, InputCommand};
-
-/// Shared handle wiring the capture task (frame producer) to connected clients,
-/// and routing input commands back out to the input task.
+/// Shared handle wiring capture, input, and connected Node clients.
 #[derive(Clone)]
 pub struct Hub {
-    /// Encoded frames fan out to every connected Node client.
     pub frames_tx: broadcast::Sender<Vec<u8>>,
-    /// Input commands received from Node, fan out to the input executor.
+    pub events_tx: broadcast::Sender<HelperEvent>,
     pub input_tx: broadcast::Sender<InputCommand>,
-    /// When true the capture loop emits H.264 instead of JPEG (phone opt-in).
     pub h264: Arc<AtomicBool>,
-    /// Capture geometry, reported in the Hello event.
-    pub width: u32,
-    pub height: u32,
-    pub monitor: usize,
+    pub monitors: Arc<RwLock<Vec<MonitorInfo>>>,
+    pub active_monitor: Arc<AtomicUsize>,
 }
 
 impl Hub {
     pub fn new() -> Self {
-        // Frames: bounded so a stalled client drops old frames rather than
-        // blocking capture (lag is preferable to backpressure on the encoder).
         let (frames_tx, _) = broadcast::channel(8);
+        let (events_tx, _) = broadcast::channel(16);
         let (input_tx, _) = broadcast::channel(256);
         Self {
             frames_tx,
+            events_tx,
             input_tx,
             h264: Arc::new(AtomicBool::new(false)),
-            width: 0,
-            height: 0,
-            monitor: 0,
+            monitors: Arc::new(RwLock::new(Vec::new())),
+            active_monitor: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub fn current_hello(&self) -> HelperEvent {
+        let mon_list = self.monitors.read().map(|g| g.clone()).unwrap_or_default();
+        let idx = self.active_monitor.load(Ordering::Relaxed);
+        let active = mon_list.get(idx).or_else(|| mon_list.first());
+        HelperEvent::Hello {
+            width: active.map(|m| m.width).unwrap_or(0),
+            height: active.map(|m| m.height).unwrap_or(0),
+            monitor: active.map(|m| m.index).unwrap_or(idx),
+            monitors: mon_list,
+            pairing_code: None,
         }
     }
 }
@@ -74,17 +77,11 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
     let (mut sink, mut source) = ws.split();
     log::info!("Node connected to helper");
 
-    // Greet with capture geometry + pairing state (pairing fills in Phase 6).
-    let hello = HelperEvent::Hello {
-        width: hub.width,
-        height: hub.height,
-        monitor: hub.monitor,
-        pairing_code: None,
-    };
-    let hello = serde_json::to_string(&hello).map_err(|e| e.to_string())?;
+    let hello = serde_json::to_string(&hub.current_hello()).map_err(|e| e.to_string())?;
     sink.send(Message::Text(hello)).await.map_err(|e| e.to_string())?;
 
     let mut frames = hub.frames_tx.subscribe();
+    let mut events = hub.events_tx.subscribe();
 
     loop {
         tokio::select! {
@@ -95,28 +92,45 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                         break;
                     }
                 }
-                // Lagged: client too slow, skipped frames — keep going with the latest.
                 Err(broadcast::error::RecvError::Lagged(n)) => {
                     log::debug!("client lagged, dropped {n} frames");
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            // Inbound: JSON input commands from Node.
+            // Outbound: control events (e.g. monitor geometry updates) -> Node as text.
+            ev = events.recv() => match ev {
+                Ok(event) => {
+                    if let Ok(txt) = serde_json::to_string(&event) {
+                        if sink.send(Message::Text(txt)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            // Inbound: JSON input/control commands from Node.
             msg = source.next() => match msg {
                 Some(Ok(Message::Text(txt))) => {
                     match serde_json::from_str::<InputCommand>(&txt) {
-                        // Video is a stream-control command — toggle the encoder
-                        // flag here instead of routing it to the input executor.
                         Ok(InputCommand::Video { codec }) => {
                             hub.h264.store(codec == "h264", Ordering::Relaxed);
                             log::info!("video codec set to {codec}");
+                        }
+                        Ok(InputCommand::Monitor { index }) => {
+                            let count = hub.monitors.read().map(|g| g.len()).unwrap_or(0);
+                            if count > 0 {
+                                let clamped = index.min(count - 1);
+                                hub.active_monitor.store(clamped, Ordering::Relaxed);
+                                log::info!("active monitor requested: #{clamped} (of {count})");
+                            }
                         }
                         Ok(cmd) => { let _ = hub.input_tx.send(cmd); }
                         Err(e) => log::warn!("bad input command: {e}: {txt}"),
                     }
                 }
                 Some(Ok(Message::Close(_))) | None => break,
-                Some(Ok(_)) => {} // ignore binary/ping from Node
+                Some(Ok(_)) => {}
                 Some(Err(e)) => { log::debug!("ws error: {e}"); break; }
             },
         }
@@ -125,7 +139,6 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
     Ok(())
 }
 
-/// Tiny local error alias so we don't pull in the full `anyhow` crate yet.
 mod anyhow_lite {
     pub type Result = std::result::Result<(), String>;
 }
