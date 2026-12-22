@@ -37,9 +37,16 @@
                 modelList.innerHTML = availableModels.map(model => {
                     let quotaInfo = '';
                     if (quotaData && quotaData.models) {
-                        const qModel = quotaData.models.find(q => q.name === model || q.name.includes(model) || model.includes(q.name));
+                        const norm = s => (s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/\b(4|3\.1|3|pro|high|medium|low|extra|thinking)\b/g, '').replace(/[^a-z0-9]/g, '');
+                        const mNorm = norm(model);
+                        const qModel = quotaData.models.find(q =>
+                            q.name === model ||
+                            q.name.toLowerCase().includes(model.toLowerCase()) ||
+                            model.toLowerCase().includes(q.name.toLowerCase()) ||
+                            (mNorm && norm(q.name) && (norm(q.name).includes(mNorm) || mNorm.includes(norm(q.name))))
+                        );
                         if (qModel) {
-                            const percent = Math.max(0, Math.min(100, qModel.remainingPercent || 0)).toFixed(0);
+                            const percent = Math.max(0, Math.min(100, qModel.remainingPercent ?? 0)).toFixed(0);
                             let color = 'var(--success)';
                             if (qModel.status === 'warning') color = 'var(--warning)';
                             if (qModel.status === 'danger' || qModel.status === 'exhausted') color = 'var(--error)';
@@ -499,6 +506,110 @@
             } catch (e) { showToast('网络错误', 'error'); }
         }
 
+        let lastRenderedConvId = null;
+        let lastRenderedMsgCount = 0;
+        let hydratingHistory = false;
+
+        async function loadFullChatHistory(btnEl) {
+            if (hydratingHistory) return;
+            hydratingHistory = true;
+            if (btnEl) { btnEl.disabled = true; btnEl.textContent = '正在加载完整聊天记录…'; }
+            try {
+                const res = await authFetch(`${serverUrl}/api/chat/load-history`, { method: 'POST' });
+                const data = await res.json();
+                if (data && data.found && data.messages) {
+                    lastCascadeHash = null;
+                    renderStructuredChatData(data, document.getElementById('cascade-container'), true);
+                    showToast(`已加载完整记录（共 ${data.messages.length} 条）`, 'success');
+                } else {
+                    showToast(data?.error || '未能加载更早记录', 'error');
+                }
+            } catch (e) {
+                showToast('加载完整记录失败', 'error');
+            } finally {
+                hydratingHistory = false;
+                if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↑ 加载更早的完整聊天记录'; }
+            }
+        }
+
+        function renderStructuredChatData(data, container, keepScrollDelta = false) {
+            const first = data.messages[0] || {};
+            const last = data.messages[data.messages.length - 1] || {};
+            const totalLen = data.messages.reduce((acc, m) => acc + (m.text || '').length + (m.worked || '').length, 0);
+            const promptKey = data.prompt ? 'P:' + (data.prompt.question || '') + '|' +
+                (data.prompt.options || []).map(o => o.label).join(',') : '';
+            const artKey = data.artifact ? 'A:' + data.artifact.title + '|' + data.artifact.html.length : '';
+            const hash = [
+                data.conversationId || '',
+                data.messages.length,
+                totalLen,
+                (first.text || '').slice(0, 40),
+                (last.text || '').length,
+                last.worked || '',
+                last.working ? 1 : 0,
+                (last.actions || []).map(a => a.label).join(','),
+                data.hasEarlier ? 1 : 0,
+                promptKey,
+                artKey
+            ].join('|');
+            if (hash === lastCascadeHash) return;
+
+            const sameConv = (data.conversationId || null) === lastRenderedConvId;
+            const prevScrollTop = container.scrollTop;
+            const prevScrollHeight = container.scrollHeight;
+            const isAtBottom = !sameConv || (prevScrollHeight - prevScrollTop - container.clientHeight < 120);
+
+            lastCascadeHash = hash;
+            lastRenderedConvId = data.conversationId || null;
+            lastRenderedMsgCount = data.messages.length;
+
+            // Update model label if provided
+            if (data.model) {
+                const lbl = document.getElementById('currentModelLabel');
+                if (lbl && lbl.textContent !== data.model) lbl.textContent = data.model;
+            }
+
+            container.innerHTML = '';
+
+            // Load-full-history banner when virtualized earlier turns may exist
+            if (data.hasEarlier && data.messages.length > 0) {
+                const loadBtn = document.createElement('button');
+                loadBtn.className = 'sc-action';
+                loadBtn.style.cssText = 'width:100%;margin-bottom:12px;font-size:13px;padding:9px 12px;border-style:dashed;opacity:0.9;';
+                loadBtn.textContent = hydratingHistory ? '正在加载完整聊天记录…' : '↑ 加载更早的完整聊天记录';
+                loadBtn.disabled = hydratingHistory;
+                loadBtn.addEventListener('click', () => loadFullChatHistory(loadBtn));
+                container.appendChild(loadBtn);
+            }
+
+            // artifact banner (tap to open the reader) + live overlay refresh
+            if (data.artifact && data.artifact.open) {
+                container.appendChild(renderArtifactBanner(data.artifact));
+                if (artifactOverlayOpen) openArtifactOverlay(data.artifact);
+            } else if (artifactOverlayOpen) {
+                closeArtifactOverlay();
+            }
+
+            if (data.messages.length === 0 && !data.artifact) {
+                container.innerHTML = `<div class="chat-empty"><span>暂无消息</span></div>`;
+            } else {
+                const frag = document.createDocumentFragment();
+                data.messages.forEach(m => frag.appendChild(renderMessage(m)));
+                container.appendChild(frag);
+            }
+
+            // pending multiple-choice prompt (sticks to the end)
+            if (data.prompt) container.appendChild(renderPrompt(data.prompt));
+
+            if (isAtBottom && !keepScrollDelta) {
+                setTimeout(() => { container.scrollTop = container.scrollHeight; }, 50);
+            } else if (sameConv) {
+                // Preserve exact reading position even when new messages or earlier turns are inserted!
+                const delta = container.scrollHeight - prevScrollHeight;
+                container.scrollTop = keepScrollDelta ? Math.max(0, prevScrollTop + delta) : prevScrollTop;
+            }
+        }
+
         async function fetchLiveChat() {
             if (!chatPollingActive) return;
 
@@ -508,49 +619,8 @@
                 const container = document.getElementById('cascade-container');
 
                 if (data.found && data.messages) {
-                    // Hash on message count + last text/activity + pending prompt
-                    const last = data.messages[data.messages.length - 1] || {};
-                    const promptKey = data.prompt ? 'P:' + (data.prompt.question || '') + '|' +
-                        (data.prompt.options || []).map(o => o.label).join(',') : '';
-                    const artKey = data.artifact ? 'A:' + data.artifact.title + '|' + data.artifact.html.length : '';
-                    const hash = data.messages.length + '|' + (last.text || '').length + '|' +
-                        (last.worked || '') + '|' + (last.actions || []).map(a => a.label).join(',') + '|' + promptKey + '|' + artKey;
-                    if (hash === lastCascadeHash) return;
-                    lastCascadeHash = hash;
-
-                    const isAtBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
-
-                    // Update model label if provided
-                    if (data.model) {
-                        const lbl = document.getElementById('currentModelLabel');
-                        if (lbl && lbl.textContent !== data.model) lbl.textContent = data.model;
-                    }
-
-                    container.innerHTML = '';
-
-                    // artifact banner (tap to open the reader) + live overlay refresh
-                    if (data.artifact && data.artifact.open) {
-                        container.appendChild(renderArtifactBanner(data.artifact));
-                        if (artifactOverlayOpen) openArtifactOverlay(data.artifact);
-                    } else if (artifactOverlayOpen) {
-                        closeArtifactOverlay();   // artifact was closed in the IDE
-                    }
-
-                    if (data.messages.length === 0 && !data.artifact) {
-                        container.innerHTML = `<div class="chat-empty"><span>暂无消息</span></div>`;
-                    } else {
-                        const frag = document.createDocumentFragment();
-                        data.messages.forEach(m => frag.appendChild(renderMessage(m)));
-                        container.appendChild(frag);
-                    }
-
-                    // pending multiple-choice prompt (sticks to the end)
-                    if (data.prompt) container.appendChild(renderPrompt(data.prompt));
-
-                    if (isAtBottom) {
-                        setTimeout(() => { container.scrollTop = container.scrollHeight; }, 60);
-                    }
-                } else if (data.error) {
+                    renderStructuredChatData(data, container, false);
+                } else if (data.error && lastRenderedMsgCount === 0) {
                     if (lastCascadeHash !== 'err:' + data.error) {
                         lastCascadeHash = 'err:' + data.error;
                         container.innerHTML = `<div class="chat-empty"><span class="icon">⚠️</span><span>${escapeHtml(data.error)}</span></div>`;

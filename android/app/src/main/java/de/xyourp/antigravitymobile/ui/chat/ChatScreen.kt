@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,8 +73,11 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
             ChatTopBar(
+                title = state.chat.title.ifBlank { "智能体" },
                 model = state.chat.model,
                 hideCot = state.hideCot,
+                hydrating = state.hydrating,
+                onLoadFullHistory = vm::loadFullHistory,
                 onToggleCot = vm::toggleCot,
                 onOpenConversations = vm::openConversations,
             )
@@ -80,8 +85,13 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
             Box(Modifier.weight(1f)) {
                 val msgs = state.chat.messages
                 when {
-                    state.loading && msgs.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    (state.loading && msgs.isEmpty()) || state.switching -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            if (state.switching) {
+                                Text("正在切换对话并加载完整历史…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                     msgs.isEmpty() && state.chat.prompt == null -> EmptyState(
                         icon = Icons.AutoMirrored.Filled.List,
@@ -89,6 +99,7 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
                         subtitle = state.error ?: "发送消息以开始与智能体对话。",
                     )
                     else -> ChatBody(state, onAction = vm::clickAction, onOpenArtifact = vm::openArtifact,
+                        onLoadFullHistory = vm::loadFullHistory,
                         onAnswerOption = vm::answerOption, onAnswerOther = vm::answerOther, onAnswerSkip = vm::answerSkip)
                 }
             }
@@ -112,17 +123,33 @@ fun ChatScreen(vm: ChatViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ChatTopBar(model: String, hideCot: Boolean, onToggleCot: () -> Unit, onOpenConversations: () -> Unit) {
+private fun ChatTopBar(
+    title: String,
+    model: String,
+    hideCot: Boolean,
+    hydrating: Boolean,
+    onLoadFullHistory: () -> Unit,
+    onToggleCot: () -> Unit,
+    onOpenConversations: () -> Unit,
+) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
         Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("智能体", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (model.isNotBlank()) {
                     Text(model, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            IconButton(onClick = onLoadFullHistory, enabled = !hydrating) {
+                if (hydrating) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Filled.History, "加载完整历史记录", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             IconButton(onClick = onToggleCot) {
@@ -144,16 +171,29 @@ private fun ChatBody(
     state: ChatState,
     onAction: (String, String) -> Unit,
     onOpenArtifact: (Artifact) -> Unit,
+    onLoadFullHistory: () -> Unit,
     onAnswerOption: (String, String?) -> Unit,
     onAnswerOther: (String, String, String?) -> Unit,
     onAnswerSkip: (String) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val msgs = state.chat.messages
-    // Auto-scroll to the newest content as it streams in.
-    LaunchedEffect(msgs.size, msgs.lastOrNull()?.text, state.chat.prompt) {
-        val count = msgs.size + (if (state.chat.prompt != null) 1 else 0)
-        if (count > 0) listState.animateScrollToItem(count - 1)
+    var lastConvId by remember { mutableStateOf<String?>(null) }
+
+    // Only auto-scroll to the bottom when switching conversations, on initial load,
+    // or when the user is already near the bottom — never yank them away while reading earlier messages!
+    LaunchedEffect(state.chat.conversationId, msgs.size, msgs.lastOrNull()?.text, state.chat.prompt) {
+        val total = listState.layoutInfo.totalItemsCount
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        val convChanged = state.chat.conversationId != lastConvId
+        val nearBottom = total == 0 || lastVisible >= total - 3
+        lastConvId = state.chat.conversationId
+        if ((convChanged || nearBottom) && msgs.isNotEmpty()) {
+            val extraTop = (if (state.chat.hasEarlier) 1 else 0) + (if (state.chat.artifact?.open == true) 1 else 0)
+            val extraBottom = if (state.chat.prompt != null) 1 else 0
+            val target = (extraTop + msgs.size + extraBottom - 1).coerceAtLeast(0)
+            if (convChanged) listState.scrollToItem(target) else listState.animateScrollToItem(target)
+        }
     }
 
     LazyColumn(
@@ -162,10 +202,38 @@ private fun ChatBody(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (state.chat.hasEarlier && msgs.isNotEmpty()) {
+            item(key = "load-earlier") {
+                Surface(
+                    onClick = onLoadFullHistory,
+                    enabled = !state.hydrating,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.hydrating) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在加载完整聊天记录…", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            Icon(Icons.Filled.History, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("加载更早的完整聊天记录", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
         state.chat.artifact?.takeIf { it.open }?.let { art ->
             item(key = "artifact-banner") { ArtifactBanner(art) { onOpenArtifact(art) } }
         }
-        items(msgs) { msg ->
+        itemsIndexed(msgs, key = { idx, m -> "${state.chat.conversationId ?: "c"}_${idx}_${m.role}" }) { _, msg ->
             if (msg.role == "user") UserBubble(msg.text)
             else AgentMessage(msg, hideCot = state.hideCot, onAction = onAction)
         }

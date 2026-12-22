@@ -259,8 +259,12 @@ data class Artifact(
 data class StructuredChat(
     val found: Boolean = false,
     val version: String = "",
+    val conversationId: String? = null,
+    val title: String = "",
     val model: String = "",
     val messages: List<StructuredMessage> = emptyList(),
+    val hasEarlier: Boolean = false,
+    val hydrated: Boolean = false,
     val prompt: AskPrompt? = null,
     val artifact: Artifact? = null,
     val error: String? = null,

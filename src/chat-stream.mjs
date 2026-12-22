@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 import * as TelegramBot from './telegram-bot.mjs';
 import * as Config from './config.mjs';
 import { clickElementByXPath, getPreferredWorkspace, candidatePorts } from './cdp-client.mjs';
-import { extractStructured, extractConversations, switchConversation, newConversation } from './antigravity-dom.mjs';
+import { extractStructured, extractConversations, switchConversation, newConversation, hydrateFullHistory } from './antigravity-dom.mjs';
 
 // Notification state tracker (avoids duplicate alerts)
 let lastNotifState = { inputNeeded: false, error: false, dialogError: false };
@@ -38,6 +38,165 @@ let connection = null;
 let onChatUpdate = null;
 let pollInterval = null;
 let lastHash = null;
+let streamPollMs = 2000;
+let reconnecting = false;
+
+// Per-conversation full-history cache (survives virtualized unmounting & switch transitions)
+const MAX_CACHED_CONVOS = 30;
+const conversationCache = new Map(); // convId -> { messages, model, title, hydrated, updatedAt }
+let lastActiveConvId = null;
+let pendingSwitch = null; // { id, at }
+let lastNewConvoAt = 0;
+
+function msgFingerprint(m) {
+    const plain = (m?.text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    return `${m?.role || ''}|${plain.slice(0, 140)}|${plain.length}|${(m?.worked || '').slice(0, 40)}`;
+}
+
+/**
+ * Stitch previously cached earlier messages with the currently visible live DOM tail
+ * so Antigravity's virtual scrolling never wipes earlier chat turns.
+ */
+function stitchMessages(cachedMsgs, liveMsgs) {
+    if (!cachedMsgs || cachedMsgs.length === 0) return liveMsgs;
+    if (!liveMsgs || liveMsgs.length === 0) return cachedMsgs;
+
+    // If live already contains >= cached and starts from the same first turn, live is complete
+    if (liveMsgs.length >= cachedMsgs.length && msgFingerprint(liveMsgs[0]) === msgFingerprint(cachedMsgs[0])) {
+        return liveMsgs;
+    }
+
+    const cKeys = cachedMsgs.map(msgFingerprint);
+    const lKeys = liveMsgs.map(msgFingerprint);
+
+    // 1. Try matching the start of liveMsgs inside cachedMsgs (normal case: virtualized tail)
+    const firstLiveKey = lKeys[0];
+    let anchorIdx = cKeys.lastIndexOf(firstLiveKey);
+    if (anchorIdx === -1 && liveMsgs.length >= 2) {
+        // First visible turn might have changed slightly; match the second turn
+        const idx2 = cKeys.lastIndexOf(lKeys[1]);
+        if (idx2 >= 1) anchorIdx = idx2 - 1;
+    }
+
+    if (anchorIdx >= 0) {
+        // Keep cached prefix [0 .. anchorIdx - 1] and replace [anchorIdx .. end] with fresh liveMsgs
+        const prefix = cachedMsgs.slice(0, anchorIdx);
+        // Preserve any richer text on overlapped turns if live had partial content
+        const mergedTail = liveMsgs.map((lm, i) => {
+            const cm = cachedMsgs[anchorIdx + i];
+            if (cm && cm.role === lm.role && !lm.working && (cm.text || '').length > (lm.text || '').length + 80) {
+                return { ...lm, text: cm.text };
+            }
+            return lm;
+        });
+        return [...prefix, ...mergedTail];
+    }
+
+    // 2. If live is strictly shorter and overlaps at the prefix (user scrolled up to top)
+    if (cKeys[0] === lKeys[0] && liveMsgs.length < cachedMsgs.length) {
+        const merged = cachedMsgs.slice();
+        for (let i = 0; i < liveMsgs.length; i++) merged[i] = liveMsgs[i];
+        return merged;
+    }
+
+    // 3. No overlap found (e.g., conversation jumped or completely changed):
+    // If live has very few messages compared to a hydrated cache for the SAME convId,
+    // check if any live message exists in cache; otherwise prefer live.
+    const cSet = new Set(cKeys);
+    const anyShared = lKeys.some(k => cSet.has(k));
+    if (anyShared && liveMsgs.length < cachedMsgs.length) {
+        const result = cachedMsgs.slice();
+        for (let i = 0; i < liveMsgs.length; i++) {
+            if (!cSet.has(lKeys[i])) result.push(liveMsgs[i]);
+        }
+        return result;
+    }
+
+    return liveMsgs;
+}
+
+function saveToCache(convId, entry) {
+    if (!convId) return;
+    if (conversationCache.has(convId)) conversationCache.delete(convId);
+    conversationCache.set(convId, entry);
+    while (conversationCache.size > MAX_CACHED_CONVOS) {
+        const oldestKey = conversationCache.keys().next().value;
+        conversationCache.delete(oldestKey);
+    }
+}
+
+function mergeWithCache(rawModel) {
+    if (!rawModel || !rawModel.found) return rawModel;
+
+    const convId = rawModel.conversationId || (pendingSwitch && Date.now() - pendingSwitch.at < 5000 ? pendingSwitch.id : null) || '__default__';
+    const cached = conversationCache.get(convId);
+    const isFreshNewConvo = Date.now() - lastNewConvoAt < 6000;
+    const liveMsgs = Array.isArray(rawModel.messages) ? rawModel.messages : [];
+
+    // Clear stale pendingSwitch once live DOM confirms the target conversation
+    if (pendingSwitch && rawModel.conversationId === pendingSwitch.id && liveMsgs.length > 0) {
+        pendingSwitch = null;
+    }
+
+    // If DOM temporarily reports 0 messages (e.g., React re-rendering or switching)
+    // and we didn't just click "New Conversation", serve cached messages instead of wiping UI!
+    if (liveMsgs.length === 0) {
+        if (!isFreshNewConvo && cached && cached.messages.length > 0) {
+            return {
+                ...rawModel,
+                conversationId: convId === '__default__' ? rawModel.conversationId : convId,
+                title: rawModel.title || cached.title || '',
+                model: rawModel.model || cached.model || '',
+                messages: cached.messages,
+                hasEarlier: cached.hydrated ? false : Boolean(rawModel.hasEarlier),
+                fromCache: true,
+            };
+        }
+        return rawModel;
+    }
+
+    let finalMessages = liveMsgs;
+    let hydrated = Boolean(rawModel.hydrated);
+
+    if (rawModel.hydrated) {
+        // Hydrated full sweep: stitch with cache only if cache somehow had even more turns
+        finalMessages = (cached && cached.messages.length > liveMsgs.length)
+            ? stitchMessages(cached.messages, liveMsgs)
+            : liveMsgs;
+        hydrated = true;
+    } else if (cached && cached.messages.length > 0) {
+        finalMessages = stitchMessages(cached.messages, liveMsgs);
+        hydrated = cached.hydrated;
+    }
+
+    lastActiveConvId = convId;
+    saveToCache(convId, {
+        messages: finalMessages,
+        model: rawModel.model || cached?.model || '',
+        title: rawModel.title || cached?.title || '',
+        hydrated,
+        updatedAt: Date.now(),
+    });
+
+    return {
+        ...rawModel,
+        conversationId: convId === '__default__' ? rawModel.conversationId : convId,
+        title: rawModel.title || cached?.title || '',
+        messages: finalMessages,
+        hasEarlier: hydrated ? false : Boolean(rawModel.hasEarlier),
+    };
+}
+
+function scoreStructuredModel(model) {
+    if (!model || !model.found) return -1;
+    let score = 1;
+    if (model.messages?.length > 0) score += 100 + Math.min(model.messages.length, 50);
+    if (model.prompt) score += 40;
+    if (model.artifact?.open) score += 30;
+    if (model.conversationId) score += 20;
+    if (model.model) score += 5;
+    return score;
+}
 
 /**
  * Simple hash function
@@ -96,7 +255,7 @@ async function findTargets() {
 }
 
 /**
- * Connect to CDP and track execution contexts
+ * Connect to CDP and track execution contexts (with per-call timeout & close cleanup)
  */
 async function connectCDP(wsUrl) {
     const ws = new WebSocket(wsUrl);
@@ -110,40 +269,85 @@ async function connectCDP(wsUrl) {
     let idCounter = 1;
     const contexts = [];
     let cascadeContextId = null;
+    const pending = new Map();
 
-    // Call CDP method
-    const call = (method, params) => new Promise((resolve, reject) => {
+    // Call CDP method with timeout & close safety
+    const call = (method, params, timeoutMs = 12000) => new Promise((resolve, reject) => {
+        if (ws.readyState !== WebSocket.OPEN) {
+            return reject(new Error('CDP socket closed'));
+        }
         const id = idCounter++;
-        const handler = (msg) => {
-            const data = JSON.parse(msg.toString());
-            if (data.id === id) {
-                ws.off('message', handler);
-                if (data.error) reject(new Error(data.error.message));
-                else resolve(data.result);
+        const timer = setTimeout(() => {
+            if (pending.has(id)) {
+                pending.delete(id);
+                reject(new Error(`CDP timeout: ${method}`));
             }
-        };
-        ws.on('message', handler);
-        ws.send(JSON.stringify({ id, method, params }));
+        }, timeoutMs);
+        pending.set(id, {
+            resolve: (v) => { clearTimeout(timer); resolve(v); },
+            reject: (e) => { clearTimeout(timer); reject(e); },
+        });
+        try {
+            ws.send(JSON.stringify({ id, method, params }));
+        } catch (e) {
+            clearTimeout(timer);
+            pending.delete(id);
+            reject(e);
+        }
     });
 
-    // Track execution contexts
+    // Single message dispatcher for RPC replies + execution context tracking
     ws.on('message', (msg) => {
         try {
             const data = JSON.parse(msg.toString());
+            if (data.id && pending.has(data.id)) {
+                const p = pending.get(data.id);
+                pending.delete(data.id);
+                if (data.error) p.reject(new Error(data.error.message));
+                else p.resolve(data.result);
+                return;
+            }
             if (data.method === 'Runtime.executionContextCreated') {
                 contexts.push(data.params.context);
             } else if (data.method === 'Runtime.executionContextDestroyed') {
                 const idx = contexts.findIndex(c => c.id === data.params.executionContextId);
                 if (idx !== -1) contexts.splice(idx, 1);
+                if (cascadeContextId === data.params.executionContextId) cascadeContextId = null;
+            } else if (data.method === 'Runtime.executionContextsCleared') {
+                contexts.length = 0;
+                cascadeContextId = null;
             }
         } catch (e) { }
     });
 
+    const rejectAll = (reason) => {
+        for (const [, p] of pending) p.reject(new Error(reason));
+        pending.clear();
+    };
+
+    const cdpObj = {
+        ws,
+        call,
+        contexts,
+        isOpen: () => ws.readyState === WebSocket.OPEN,
+        getCascadeContextId: () => cascadeContextId,
+        setCascadeContextId: (id) => { cascadeContextId = id; },
+    };
+
+    ws.on('close', () => {
+        rejectAll('CDP socket closed');
+        if (connection === cdpObj) connection = null;
+    });
+    ws.on('error', (err) => {
+        rejectAll(err?.message || 'CDP socket error');
+        if (connection === cdpObj) connection = null;
+    });
+
     // Enable runtime to receive context events
     await call('Runtime.enable', {});
-    await new Promise(r => setTimeout(r, 500)); // Let contexts load
+    await new Promise(r => setTimeout(r, 400)); // Let contexts load
 
-    return { ws, call, contexts, getCascadeContextId: () => cascadeContextId, setCascadeContextId: (id) => cascadeContextId = id };
+    return cdpObj;
 }
 
 /**
@@ -827,94 +1031,138 @@ async function checkErrorDialogs(cdp, contextId) {
  * Start streaming chat updates
  */
 export async function startChatStream(updateCallback, pollMs = 2000) {
+    // Prevent leaked intervals / duplicate connections when multiple clients call /api/chat/start
+    if (connection && connection.isOpen() && pollInterval) {
+        onChatUpdate = updateCallback;
+        return { success: true, alreadyRunning: true };
+    }
+    stopChatStream();
     onChatUpdate = updateCallback;
+    streamPollMs = pollMs;
 
-    // Find and connect to target
+    // Find and connect to best target (preferring targets with actual messages over empty shells)
     const targets = await findTargets();
     if (targets.length === 0) {
         return { success: false, error: 'No CDP targets found' };
     }
 
-    // Try each target until we find one with chat (cascade or Antigravity 2.0)
+    let bestMatch = null;
     for (const target of targets) {
         try {
             console.log(`🔍 Checking ${target.title}`);
             const cdp = await connectCDP(target.webSocketDebuggerUrl);
             let contextId = await findCascadeContext(cdp);
             let is2_0 = false;
+            let score = contextId ? 150 : -1;
 
             if (!contextId) {
                 const structured = await findStructuredContext(cdp);
                 if (structured) {
                     contextId = structured.contextId;
                     is2_0 = true;
+                    score = scoreStructuredModel(structured.model);
                 }
             }
 
             if (contextId) {
-                console.log(`✅ Found chat in context ${contextId} (Antigravity 2.0: ${is2_0})`);
-                connection = cdp;
-
-                // Start polling
-                const poll = async () => {
-                    if (!connection) return;
-
-                    if (is2_0) {
-                        try {
-                            const model = await extractStructured(connection, contextId);
-                            if (model && model.found) {
-                                const hash = hashString(JSON.stringify(model));
-                                if (hash !== lastHash) {
-                                    lastHash = hash;
-                                    if (onChatUpdate) {
-                                        const htmlSummary = model.messages.map(m =>
-                                            m.role === 'user' ? `<p>User: ${m.text}</p>` : `<div>${m.worked || ''} ${m.text || ''}</div>`
-                                        ).join('\n');
-                                        onChatUpdate({ messageCount: model.messages.length, messages: model.messages, html: htmlSummary });
-                                    }
-                                }
-                                // Run auto-accept & completion/input notifications on every poll for 2.x
-                                checkAndNotifyStructured(model);
-                            }
-                        } catch (e) { }
-                    } else {
-                        const curCtxId = await findCascadeContext(connection);
-                        if (!curCtxId) return;
-
-                        const chat = await captureChat(connection, curCtxId);
-                        if (chat && chat.html) {
-                            const hash = hashString(chat.html);
-                            if (hash !== lastHash) {
-                                lastHash = hash;
-                                if (onChatUpdate) {
-                                    onChatUpdate(chat);
-                                }
-                                // Telegram notifications on state changes
-                                checkAndNotify(chat.html);
-                            }
-                        }
-                    }
-
-                    // Check for full-page error dialogs (outside #cascade)
-                    await checkErrorDialogs(connection, contextId);
-                };
-
-                // Initial capture
-                await poll();
-
-                // Start polling interval
-                pollInterval = setInterval(poll, pollMs);
-
-                return { success: true, target: target.title };
+                if (!bestMatch || score > bestMatch.score) {
+                    if (bestMatch) { try { bestMatch.cdp.ws.close(); } catch {} }
+                    bestMatch = { cdp, contextId, is2_0, target, score };
+                } else {
+                    try { cdp.ws.close(); } catch {}
+                }
+                // If we already found a target with actual messages, use it immediately
+                if (score >= 100) break;
             } else {
-                cdp.ws.close();
+                try { cdp.ws.close(); } catch {}
             }
         } catch (e) {
             console.error(`Failed: ${e.message}`);
         }
     }
 
-    return { success: false, error: 'No chat container found in any target' };
+    if (!bestMatch) {
+        return { success: false, error: 'No chat container found in any target' };
+    }
+
+    let { cdp, contextId, is2_0, target } = bestMatch;
+    console.log(`✅ Found chat in context ${contextId} (Antigravity 2.0: ${is2_0}, target: ${target.title})`);
+    connection = cdp;
+
+    const poll = async () => {
+        // Auto-heal if the CDP socket dropped (e.g., Antigravity restarted or window reloaded)
+        if (!connection || !connection.isOpen()) {
+            if (!reconnecting && onChatUpdate) {
+                reconnecting = true;
+                try {
+                    const savedCb = onChatUpdate;
+                    await startChatStream(savedCb, streamPollMs);
+                } catch {}
+                reconnecting = false;
+            }
+            return;
+        }
+
+        if (is2_0) {
+            try {
+                let rawModel = contextId ? await extractStructured(connection, contextId) : null;
+                // Re-discover context if switching conversations destroyed the old execution context
+                if (!rawModel || !rawModel.found) {
+                    const rediscovered = await findStructuredContext(connection);
+                    if (rediscovered) {
+                        contextId = rediscovered.contextId;
+                        rawModel = rediscovered.model;
+                    }
+                }
+                if (rawModel && rawModel.found) {
+                    const model = mergeWithCache(rawModel);
+                    const hash = hashString(JSON.stringify({
+                        c: model.conversationId,
+                        n: model.messages.length,
+                        m: model.messages.map(x => [x.role, (x.text || '').length, x.worked, x.working, (x.actions || []).length]),
+                        p: model.prompt?.question || '',
+                        a: model.artifact?.title || ''
+                    }));
+                    if (hash !== lastHash) {
+                        lastHash = hash;
+                        if (onChatUpdate) {
+                            const htmlSummary = model.messages.map(m =>
+                                m.role === 'user' ? `<p>User: ${m.text}</p>` : `<div>${m.worked || ''} ${m.text || ''}</div>`
+                            ).join('\n');
+                            onChatUpdate({
+                                conversationId: model.conversationId,
+                                messageCount: model.messages.length,
+                                messages: model.messages,
+                                html: htmlSummary,
+                            });
+                        }
+                    }
+                    checkAndNotifyStructured(model);
+                }
+            } catch (e) { }
+        } else {
+            const curCtxId = await findCascadeContext(connection);
+            if (!curCtxId) return;
+
+            const chat = await captureChat(connection, curCtxId);
+            if (chat && chat.html) {
+                const hash = hashString(chat.html);
+                if (hash !== lastHash) {
+                    lastHash = hash;
+                    if (onChatUpdate) {
+                        onChatUpdate(chat);
+                    }
+                    checkAndNotify(chat.html);
+                }
+            }
+        }
+
+        await checkErrorDialogs(connection, contextId);
+    };
+
+    await poll();
+    pollInterval = setInterval(poll, pollMs);
+    return { success: true, target: target.title };
 }
 
 /**
@@ -969,47 +1217,97 @@ export function isStreaming() {
 
 /**
  * Find the execution context that contains the chat by running the structured
- * extractor against each context (works for Antigravity 2.0, which has no
- * #cascade element). Returns { contextId, model } or null.
+ * extractor against each context, preferring the context with the most content
+ * rather than stopping at an empty shell.
  */
 async function findStructuredContext(cdp) {
-    for (const ctx of cdp.contexts) {
+    let best = null;
+    let bestScore = -1;
+    const ctxList = [...cdp.contexts];
+    for (const ctx of ctxList) {
         const model = await extractStructured(cdp, ctx.id);
-        if (model && model.found) return { contextId: ctx.id, model };
+        const score = scoreStructuredModel(model);
+        if (score > bestScore) {
+            bestScore = score;
+            best = { contextId: ctx.id, model };
+        }
+        if (score >= 100) break;
     }
-    return null;
+    return best;
 }
 
 /**
  * Get a structured snapshot of the conversation (clean JSON model).
- * Used by the new mobile chat renderer. Reuses the live connection if present,
- * otherwise opens a one-shot CDP connection.
+ * Reuses the live connection if present, merges with per-conversation cache
+ * so virtualized turns & switch transitions never blank out the chat.
+ * Pass { full: true } to run the scroll-sweep hydrator and recover 100% of history.
  */
-export async function getStructuredSnapshot() {
-    // Reuse active stream connection if available
-    if (connection) {
-        const found = await findStructuredContext(connection);
-        if (found) return found.model;
+export async function getStructuredSnapshot({ full = false } = {}) {
+    const runOnCdp = async (cdp) => {
+        const found = await findStructuredContext(cdp);
+        if (!found) return null;
+        if (full) {
+            const hydrated = await hydrateFullHistory(cdp, found.contextId);
+            if (hydrated && hydrated.found) return mergeWithCache(hydrated);
+        }
+        return mergeWithCache(found.model);
+    };
+
+    // Reuse active stream connection if open
+    if (connection && connection.isOpen()) {
+        const model = await runOnCdp(connection);
+        if (model && (model.messages?.length > 0 || model.prompt || model.artifact)) {
+            return model;
+        }
+        // If active connection returned empty, fall through to check if another window has the chat
+        if (model && model.found) {
+            const targets = await findTargets();
+            if (targets.length <= 1) return model;
+        }
     }
 
-    // One-shot connection
+    // Scan targets and pick the best (never let an empty Launchpad window shadow the real chat)
     const targets = await findTargets();
+    let bestModel = null;
+    let bestScore = -1;
     for (const target of targets) {
         try {
             const cdp = await connectCDP(target.webSocketDebuggerUrl);
-            const found = await findStructuredContext(cdp);
-            cdp.ws.close();
-            if (found) return found.model;
+            const model = await runOnCdp(cdp);
+            try { cdp.ws.close(); } catch {}
+            const score = scoreStructuredModel(model);
+            if (score > bestScore) {
+                bestScore = score;
+                bestModel = model;
+            }
+            if (score >= 100) break;
         } catch (e) { /* try next target */ }
     }
-    return null;
+    return bestModel;
+}
+
+/**
+ * Explicitly hydrate and cache the complete history of the active conversation
+ * (sweeps virtualized scroll container from top to bottom and restores scroll).
+ */
+export async function loadFullConversationHistory() {
+    const model = await getStructuredSnapshot({ full: true });
+    if (model && model.found && onChatUpdate) {
+        lastHash = null;
+        onChatUpdate({
+            conversationId: model.conversationId,
+            messageCount: model.messages.length,
+            messages: model.messages,
+        });
+    }
+    return model;
 }
 
 /**
  * Find a context that can list conversations.
  */
 async function findConversationsContext(cdp) {
-    for (const ctx of cdp.contexts) {
+    for (const ctx of [...cdp.contexts]) {
         const conv = await extractConversations(cdp, ctx.id);
         if (conv && conv.found) return { contextId: ctx.id, conv };
     }
@@ -1020,7 +1318,7 @@ async function findConversationsContext(cdp) {
  * List conversations (chat history) for the picker.
  */
 export async function getConversations() {
-    if (connection) {
+    if (connection && connection.isOpen()) {
         const found = await findConversationsContext(connection);
         if (found) return found.conv;
     }
@@ -1029,7 +1327,7 @@ export async function getConversations() {
         try {
             const cdp = await connectCDP(target.webSocketDebuggerUrl);
             const found = await findConversationsContext(cdp);
-            cdp.ws.close();
+            try { cdp.ws.close(); } catch {}
             if (found) return found.conv;
         } catch (e) { /* next */ }
     }
@@ -1037,26 +1335,75 @@ export async function getConversations() {
 }
 
 /**
- * Switch the IDE to a conversation by id.
+ * Switch the IDE to a conversation by id, wait for Antigravity to hydrate the
+ * new conversation DOM (so the client doesn't immediately read an empty list),
+ * and auto-hydrate earlier virtualized turns if needed.
  */
 export async function switchToConversation(id) {
+    pendingSwitch = { id, at: Date.now() };
+    lastHash = null;
+
     const doSwitch = async (cdp) => {
         const found = await findConversationsContext(cdp);
-        if (!found) return false;
-        return switchConversation(cdp, found.contextId, id);
+        if (!found) return { ok: false };
+        const ok = await switchConversation(cdp, found.contextId, id);
+        if (!ok) return { ok: false };
+
+        // Wait up to ~2.5s for React to switch routes and mount the selected conversation
+        let settled = null;
+        for (let i = 0; i < 10; i++) {
+            await new Promise(r => setTimeout(r, 250));
+            const s = await findStructuredContext(cdp);
+            if (s && s.model && s.model.found) {
+                const idMatched = !s.model.conversationId || s.model.conversationId === id;
+                if (idMatched && s.model.messages.length > 0) {
+                    settled = s;
+                    break;
+                }
+            }
+        }
+
+        // If the switched conversation has earlier virtualized turns and isn't cached as hydrated yet,
+        // hydrate full history automatically so the user immediately sees the full chat!
+        if (settled) {
+            const cached = conversationCache.get(id);
+            if (settled.model.hasEarlier && !cached?.hydrated) {
+                const full = await hydrateFullHistory(cdp, settled.contextId);
+                if (full && full.found) {
+                    mergeWithCache(full);
+                } else {
+                    mergeWithCache(settled.model);
+                }
+            } else {
+                mergeWithCache(settled.model);
+            }
+        }
+        return { ok: true };
     };
 
-    if (connection) {
-        const ok = await doSwitch(connection);
-        if (ok) return true;
+    if (connection && connection.isOpen()) {
+        const res = await doSwitch(connection);
+        if (res.ok) {
+            const latest = conversationCache.get(id);
+            if (latest && onChatUpdate) {
+                onChatUpdate({ conversationId: id, messageCount: latest.messages.length, messages: latest.messages });
+            }
+            return true;
+        }
     }
     const targets = await findTargets();
     for (const target of targets) {
         try {
             const cdp = await connectCDP(target.webSocketDebuggerUrl);
-            const ok = await doSwitch(cdp);
-            cdp.ws.close();
-            if (ok) return true;
+            const res = await doSwitch(cdp);
+            try { cdp.ws.close(); } catch {}
+            if (res.ok) {
+                const latest = conversationCache.get(id);
+                if (latest && onChatUpdate) {
+                    onChatUpdate({ conversationId: id, messageCount: latest.messages.length, messages: latest.messages });
+                }
+                return true;
+            }
         } catch (e) { /* next */ }
     }
     return false;
@@ -1066,13 +1413,17 @@ export async function switchToConversation(id) {
  * Start a new conversation (clicks the IDE's "New Conversation" button).
  */
 export async function startNewConversation() {
+    lastNewConvoAt = Date.now();
+    pendingSwitch = null;
+    lastHash = null;
+
     const doNew = async (cdp) => {
         const found = await findConversationsContext(cdp);
         const ctxId = found ? found.contextId : (await findStructuredContext(cdp))?.contextId;
         if (!ctxId) return false;
         return newConversation(cdp, ctxId);
     };
-    if (connection) {
+    if (connection && connection.isOpen()) {
         if (await doNew(connection)) return true;
     }
     const targets = await findTargets();
@@ -1080,7 +1431,7 @@ export async function startNewConversation() {
         try {
             const cdp = await connectCDP(target.webSocketDebuggerUrl);
             const ok = await doNew(cdp);
-            cdp.ws.close();
+            try { cdp.ws.close(); } catch {}
             if (ok) return true;
         } catch (e) { /* next */ }
     }

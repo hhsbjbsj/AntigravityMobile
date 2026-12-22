@@ -297,6 +297,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
         UsageSheet(
             quota = session.quota,
             loading = session.quotaLoading,
+            onRefresh = { sessionVm.loadQuota(force = true) },
             onDismiss = { showUsageSheet = false },
         )
     }

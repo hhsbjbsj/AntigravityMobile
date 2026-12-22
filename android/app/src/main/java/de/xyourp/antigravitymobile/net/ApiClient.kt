@@ -112,6 +112,10 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun chatStructured(): StructuredChat =
         json.decodeFromString(getRaw("/api/chat/structured"))
 
+    /** Sweep virtualized turns in the IDE and return the complete conversation history. */
+    suspend fun loadFullHistory(): StructuredChat =
+        json.decodeFromString(postRaw("/api/chat/load-history", "{}"))
+
     suspend fun chatConversations(): ConversationsResponse =
         json.decodeFromString(getRaw("/api/chat/conversations"))
 
@@ -157,8 +161,8 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun setModel(model: String): SetModelResponse =
         json.decodeFromString(postRaw("/api/models/set", bodyOf("model", model)))
 
-    suspend fun quota(): QuotaResponse =
-        json.decodeFromString(getRaw("/api/quota"))
+    suspend fun quota(force: Boolean = false): QuotaResponse =
+        json.decodeFromString(getRaw(if (force) "/api/quota?force=1" else "/api/quota"))
 
     suspend fun approvals(): ApprovalsResponse =
         json.decodeFromString(getRaw("/api/approvals"))

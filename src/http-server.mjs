@@ -1630,13 +1630,29 @@ app.get('/api/chat/snapshot', async (req, res) => {
 });
 
 // Structured chat snapshot (clean JSON model, rendered by mobile with our own CSS)
+// Pass ?full=1 to sweep virtualized scroll container and hydrate full history
 app.get('/api/chat/structured', async (req, res) => {
     try {
-        const model = await ChatStream.getStructuredSnapshot();
+        const full = req.query.full === '1' || req.query.full === 'true';
+        const model = await ChatStream.getStructuredSnapshot({ full });
         if (model) {
             res.json(model);
         } else {
-            res.status(503).json({ found: false, error: 'No chat found', messages: [] });
+            res.status(503).json({ found: false, error: '未检测到对话窗口', messages: [] });
+        }
+    } catch (e) {
+        res.status(500).json({ found: false, error: e.message, messages: [] });
+    }
+});
+
+// Explicitly hydrate the complete virtualized chat history for the active conversation
+app.post('/api/chat/load-history', async (req, res) => {
+    try {
+        const model = await ChatStream.loadFullConversationHistory();
+        if (model && model.found) {
+            res.json(model);
+        } else {
+            res.status(503).json({ found: false, error: '未检测到对话窗口', messages: [] });
         }
     } catch (e) {
         res.status(500).json({ found: false, error: e.message, messages: [] });
@@ -1741,10 +1757,11 @@ app.get('/api/chat/status', (req, res) => {
 // Quota Endpoints - Model quota data from Antigravity
 // ============================================================================
 
-// Get model quota data
+// Get model quota data (pass ?force=1 to bypass 15s cache and rescan)
 app.get('/api/quota', async (req, res) => {
     try {
-        const quota = await QuotaService.getQuota();
+        const force = req.query.force === '1' || req.query.force === 'true';
+        const quota = await QuotaService.getQuota({ force });
         res.json(quota);
     } catch (e) {
         res.status(500).json({ available: false, error: e.message, models: [] });

@@ -128,17 +128,21 @@ class SessionViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
-    /** Fetch model usage/quota (for the Usage sheet). */
-    fun loadQuota() {
+    /** Fetch model usage/quota (for the Usage sheet). Keeps last valid quota on transient failure. */
+    fun loadQuota(force: Boolean = false) {
         _state.value = _state.value.copy(quotaLoading = true)
         viewModelScope.launch {
-            runCatching { repo.api.quota() }
-                .onSuccess { _state.value = _state.value.copy(quota = it, quotaLoading = false) }
+            runCatching { repo.api.quota(force) }
+                .onSuccess { fresh ->
+                    val prev = _state.value.quota
+                    val effective = if (!fresh.available && prev?.available == true && prev.models.isNotEmpty()) prev else fresh
+                    _state.value = _state.value.copy(quota = effective, quotaLoading = false)
+                }
                 .onFailure {
-                    _state.value = _state.value.copy(
-                        quota = QuotaResponse(available = false, error = it.message ?: "获取用量失败"),
-                        quotaLoading = false,
-                    )
+                    val prev = _state.value.quota
+                    val effective = if (prev?.available == true && prev.models.isNotEmpty()) prev
+                    else QuotaResponse(available = false, error = it.message ?: "获取用量失败")
+                    _state.value = _state.value.copy(quota = effective, quotaLoading = false)
                 }
         }
     }

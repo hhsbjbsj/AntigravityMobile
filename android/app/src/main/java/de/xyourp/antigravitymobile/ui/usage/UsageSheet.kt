@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -76,14 +80,23 @@ private fun statusColor(status: String): Color = when (status) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsageSheet(quota: QuotaResponse?, loading: Boolean, onDismiss: () -> Unit) {
+fun UsageSheet(quota: QuotaResponse?, loading: Boolean, onRefresh: () -> Unit = {}, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("配额用量", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("配额用量", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                IconButton(onClick = onRefresh, enabled = !loading) {
+                    if (loading) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Icon(Icons.Filled.Refresh, "刷新配额", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
 
             when {
                 loading && quota == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {

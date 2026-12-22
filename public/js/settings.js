@@ -67,36 +67,49 @@
         // Quota Display
         // ====================================================================
         let quotaData = null;
-        let quotaLoading = false;
+        let quotaInflight = null;
 
-        async function loadQuota(containerId = 'quotaContainer') {
-            if (quotaLoading) return;
-            quotaLoading = true;
-
+        async function loadQuota(containerId = 'quotaContainer', force = false) {
             const container = document.getElementById(containerId);
-            if (!container) { quotaLoading = false; return; }
-            container.innerHTML = `
+            if (!container) return;
+
+            // Only show loading spinner if this container doesn't already have rendered quota cards
+            if (!container.querySelector('.quota-grid')) {
+                container.innerHTML = `
                     <div class="quota-loading">
                         <div class="spinner"></div>
                         <div style="margin-top: 10px;">正在加载配额数据...</div>
                     </div>
                 `;
+            }
 
             try {
-                const res = await authFetch(`${serverUrl}/api/quota`);
-                const data = await res.json();
-                quotaData = data;
-                renderQuota(data, containerId);
+                if (!quotaInflight || force) {
+                    const url = `${serverUrl}/api/quota${force ? '?force=1' : ''}`;
+                    quotaInflight = authFetch(url).then(r => r.json()).finally(() => { quotaInflight = null; });
+                }
+                const data = await quotaInflight;
+                if (data && data.available && data.models && data.models.length > 0) {
+                    quotaData = data;
+                    renderQuota(data, containerId);
+                } else if (quotaData && quotaData.available && quotaData.models?.length > 0) {
+                    // Keep last good quota visible instead of wiping on transient error
+                    renderQuota(quotaData, containerId);
+                } else {
+                    renderQuota(data || { available: false, error: '暂无可用配额数据' }, containerId);
+                }
             } catch (e) {
-                container.innerHTML = `
+                if (quotaData && quotaData.available && quotaData.models?.length > 0) {
+                    renderQuota(quotaData, containerId);
+                } else {
+                    container.innerHTML = `
                         <div class="quota-error">
                             <div style="font-size: 32px; opacity: 0.5; margin-bottom: 10px;">⚠️</div>
                             <div>加载配额数据失败</div>
                             <div style="font-size: 11px; margin-top: 6px; opacity: 0.7;">${e.message}</div>
                         </div>
                     `;
-            } finally {
-                quotaLoading = false;
+                }
             }
         }
 

@@ -17,6 +17,8 @@ data class ChatState(
     val chat: StructuredChat = StructuredChat(),
     val conversations: List<Conversation> = emptyList(),
     val loading: Boolean = true,
+    val switching: Boolean = false,
+    val hydrating: Boolean = false,
     val sending: Boolean = false,
     val error: String? = null,
     /** Collapse the granular chain-of-thought step timeline. */
@@ -45,25 +47,69 @@ class ChatViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.events.onEach { msg ->
             if (msg.event == "chat_update" || msg.event == "history") load(initial = false)
         }.launchIn(viewModelScope)
+        // Periodic fallback poll so we never get stuck on empty/stale UI if a WS event is missed.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                if (!_state.value.switching && !_state.value.hydrating) {
+                    load(initial = false)
+                }
+            }
+        }
     }
 
-    fun load(initial: Boolean) {
+    fun load(initial: Boolean, allowEmptyReplace: Boolean = false) {
         if (refreshing) return
         refreshing = true
         viewModelScope.launch {
             if (initial) _state.value = _state.value.copy(loading = true)
             runCatching { repo.api.chatStructured() }
                 .onSuccess { chat ->
+                    val prev = _state.value.chat
+                    val sameConv = prev.conversationId != null && prev.conversationId == chat.conversationId
+                    // Never wipe an already-loaded conversation to empty on a transient background poll
+                    val keepPrevious = !initial && !allowEmptyReplace &&
+                        prev.messages.isNotEmpty() &&
+                        (!chat.found || (chat.messages.isEmpty() && sameConv && chat.prompt == null))
+                    val nextChat = if (keepPrevious) prev else chat
                     _state.value = _state.value.copy(
-                        chat = chat,
+                        chat = nextChat,
                         loading = false,
-                        error = if (chat.found) null else chat.error,
-                        // Keep an open artifact in sync with the latest payload.
-                        openArtifact = _state.value.openArtifact?.let { if (chat.artifact?.open == true) chat.artifact else null },
+                        error = if (nextChat.found) null else nextChat.error,
+                        openArtifact = _state.value.openArtifact?.let { if (nextChat.artifact?.open == true) nextChat.artifact else null },
                     )
                 }
-                .onFailure { _state.value = _state.value.copy(loading = false, error = it.message ?: "加载对话失败") }
+                .onFailure { err ->
+                    val hasExisting = _state.value.chat.messages.isNotEmpty()
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        error = if (hasExisting) null else (err.message ?: "加载对话失败"),
+                    )
+                }
             refreshing = false
+        }
+    }
+
+    fun loadFullHistory() {
+        if (_state.value.hydrating) return
+        _state.value = _state.value.copy(hydrating = true)
+        viewModelScope.launch {
+            runCatching { repo.api.loadFullHistory() }
+                .onSuccess { chat ->
+                    if (chat.found && chat.messages.isNotEmpty()) {
+                        _state.value = _state.value.copy(
+                            chat = chat,
+                            hydrating = false,
+                            loading = false,
+                            error = null,
+                        )
+                    } else {
+                        _state.value = _state.value.copy(hydrating = false)
+                    }
+                }
+                .onFailure {
+                    _state.value = _state.value.copy(hydrating = false)
+                }
         }
     }
 
@@ -117,20 +163,36 @@ class ChatViewModel(private val repo: AppRepository) : ViewModel() {
     fun closeConversations() { _state.value = _state.value.copy(showConversations = false) }
 
     fun switchConversation(id: String) {
-        _state.value = _state.value.copy(showConversations = false)
+        _state.value = _state.value.copy(showConversations = false, switching = true, error = null)
         viewModelScope.launch {
             runCatching { repo.api.switchConversation(id) }
-            kotlinx.coroutines.delay(500)
-            load(initial = false); loadConversations()
+            // Retry a few times until the switched conversation hydrates cleanly
+            var loaded = false
+            for (delayMs in listOf(200L, 600L, 1000L)) {
+                kotlinx.coroutines.delay(delayMs)
+                val chat = runCatching { repo.api.chatStructured() }.getOrNull()
+                if (chat != null && chat.found && (chat.messages.isNotEmpty() || chat.prompt != null)) {
+                    _state.value = _state.value.copy(chat = chat, switching = false, loading = false, error = null)
+                    loaded = true
+                    break
+                }
+            }
+            if (!loaded) {
+                _state.value = _state.value.copy(switching = false)
+                load(initial = false, allowEmptyReplace = true)
+            }
+            loadConversations()
         }
     }
 
     fun newConversation() {
-        _state.value = _state.value.copy(showConversations = false)
+        _state.value = _state.value.copy(showConversations = false, switching = true)
         viewModelScope.launch {
             runCatching { repo.api.newConversation() }
             kotlinx.coroutines.delay(500)
-            load(initial = false); loadConversations()
+            _state.value = _state.value.copy(switching = false)
+            load(initial = false, allowEmptyReplace = true)
+            loadConversations()
         }
     }
 
