@@ -492,6 +492,12 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
+        version: Some("2.1.0".to_string()),
+        encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
+            crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
+        } else {
+            "jpeg".to_string()
+        }),
     });
 
     let mut enc: Option<H264> = None;
@@ -598,6 +604,12 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
+        version: Some("2.1.0".to_string()),
+        encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
+            crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
+        } else {
+            "jpeg".to_string()
+        }),
     });
 
     let mut enc: Option<H264> = None;

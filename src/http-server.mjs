@@ -461,7 +461,7 @@ ChatStream.setNotifyCallback((evt) => broadcast('agent_event', evt));
 // ============================================================================
 const app = express();
 const httpServer = createServer(app);
-const wss = new WebSocketServer({ server: httpServer });
+const wss = new WebSocketServer({ server: httpServer, perMessageDeflate: false });
 
 app.use(express.json({ limit: '50mb' }));
 
@@ -2501,6 +2501,8 @@ app.get('/api/screen/monitors', (req, res) => {
         connected: HelperBridge.isConnected(),
         elevated: HelperBridge.isElevated(),
         keepAwake: HelperBridge.isKeepAwake(),
+        helperVersion: HelperBridge.getHelperVersion(),
+        encoder: HelperBridge.getEncoderName(),
         authorized: Pairing.isAuthorized(req.get('x-device-token')),
         platform: process.platform,
         activeMonitor: geom?.monitor ?? 0,
@@ -3256,7 +3258,12 @@ wss.on('connection', (ws, req) => {
                 }
             } else if (msg.action === 'rel_move') {
                 // Ultra-low-latency relative mouse delta for 3D games (Genshin Impact / FPS camera)
-                if (!Pairing.isAuthorized(msg.token)) return;
+                if (!Pairing.isAuthorized(msg.token)) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ event: 'input_rejected', data: { reason: 'pairing_required' } }));
+                    }
+                    return;
+                }
                 const dx = Math.round(Number(msg.dx) || 0);
                 const dy = Math.round(Number(msg.dy) || 0);
                 if ((dx !== 0 || dy !== 0) && HelperBridge.isConnected()) {
@@ -3264,7 +3271,12 @@ wss.on('connection', (ws, req) => {
                 }
             } else if (msg.action === 'rel_button') {
                 // Press/release mouse button without warping locked 3D game cursor
-                if (!Pairing.isAuthorized(msg.token)) return;
+                if (!Pairing.isAuthorized(msg.token)) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ event: 'input_rejected', data: { reason: 'pairing_required' } }));
+                    }
+                    return;
+                }
                 const button = String(msg.button || 'left');
                 const down = Boolean(msg.down);
                 if (HelperBridge.isConnected()) {
@@ -3272,7 +3284,12 @@ wss.on('connection', (ws, req) => {
                 }
             } else if (msg.action === 'key') {
                 // Raw press/release keyboard key over WS (<3ms latency, supports simultaneous holds for WASD/E/Q/Shift)
-                if (!Pairing.isAuthorized(msg.token)) return;
+                if (!Pairing.isAuthorized(msg.token)) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ event: 'input_rejected', data: { reason: 'pairing_required' } }));
+                    }
+                    return;
+                }
                 const key = String(msg.key || '');
                 if (!key) return;
                 if (HelperBridge.isConnected()) {
@@ -3389,7 +3406,9 @@ HelperBridge.helperEvents.on('frame', (buf) => {
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
     const isH264 = buf.length > 1 && buf[0] === 0x48;
     const isH264Key = isH264 && buf[1] === 1;
-    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 2 * 1024 * 1024 : 1024 * 1024);
+    // Tight real-time latency budget (Moonlight/scrcpy style): never allow >256KB-512KB
+    // TCP send queue buildup (which previously caused 1-2s of lag on Wi-Fi/Tailscale).
+    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 512 * 1024 : 256 * 1024);
 
     for (const ws of clients) {
         if (ws.readyState !== WebSocket.OPEN) continue;
@@ -3407,7 +3426,7 @@ HelperBridge.helperEvents.on('frame', (buf) => {
         }
         if (isH264Key) ws._needsKeyframe = false;
         ws._lastFrameAt = now;
-        ws.send(buf);
+        ws.send(buf, { binary: true, compress: false });
     }
 });
 HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {

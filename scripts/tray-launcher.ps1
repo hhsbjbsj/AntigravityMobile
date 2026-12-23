@@ -145,6 +145,16 @@ function Start-BridgeServices {
     Ensure-AntigravityRunning
 
     $helperExe = Join-Path $ProjectDir 'rust-helper\target\release\desktop-helper.exe'
+    $stagedHelper = Join-Path $ProjectDir 'rust-helper\target\release\desktop-helper.new.exe'
+    if (Test-Path $stagedHelper) {
+        Start-Sleep -Milliseconds 300
+        try {
+            Move-Item -Path $stagedHelper -Destination $helperExe -Force -ErrorAction Stop
+            Write-TrayLog "Hot-swapped staged desktop-helper.new.exe -> desktop-helper.exe"
+        } catch {
+            Write-TrayLog "Failed to hot-swap staged desktop-helper.new.exe: $($_.Exception.Message)"
+        }
+    }
     if (Test-Path $helperExe) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $helperExe

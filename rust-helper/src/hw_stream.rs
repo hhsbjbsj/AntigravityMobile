@@ -157,6 +157,16 @@ pub fn is_available() -> bool {
     DETECTED_HW.get_or_init(probe_hw_backend).is_some()
 }
 
+#[cfg(windows)]
+pub fn detected_encoder_name() -> Option<&'static str> {
+    DETECTED_HW.get_or_init(probe_hw_backend).as_ref().map(|b| b.encoder)
+}
+
+#[cfg(not(windows))]
+pub fn detected_encoder_name() -> Option<&'static str> {
+    None
+}
+
 /// Runs zero-copy GPU `ddagrab` + hardware H.264 streaming until the user switches monitor,
 /// changes codec back to JPEG, changes FPS/bitrate, or an error occurs.
 #[cfg(windows)]
@@ -174,7 +184,8 @@ pub fn run_windows_hw_h264(
     let fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(15, 60);
     let bitrate_kbps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(1500, 20000);
     let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
-    let gop = fps; // 1 keyframe per second -> instant seek/recovery & crisp clarity!
+    // 0.5-second IDR interval (Sunshine/Moonlight style): instant join & <500ms recovery after any Wi-Fi jitter!
+    let gop = (fps / 2).max(15);
 
     let dda_input = format!("ddagrab=output_idx={monitor_idx}:framerate={fps}:draw_mouse=1");
     let br_str = format!("{bitrate_kbps}k");
@@ -200,13 +211,19 @@ pub fn run_windows_hw_h264(
 
     match hw.encoder {
         "h264_nvenc" => {
+            // Sunshine / Moonlight exact NVIDIA ultra-low-latency zero-buffering H.264 High profile
             cmd.args([
                 "-c:v", "h264_nvenc",
                 "-profile:v", "high",
-                "-preset", "p1",
+                "-preset", "p2",
                 "-tune", "ull",
                 "-zerolatency", "1",
                 "-rc", "cbr",
+                "-rc-lookahead", "0",
+                "-delay", "0",
+                "-spatial-aq", "1",
+                "-no-scenecut", "1",
+                "-forced-idr", "1",
                 "-b:v", &br_str,
                 "-maxrate", &maxrate_str,
                 "-bufsize", &bufsize_str,

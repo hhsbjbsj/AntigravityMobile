@@ -32,7 +32,7 @@ pub struct Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        let (frames_tx, _) = broadcast::channel(8);
+        let (frames_tx, _) = broadcast::channel(32);
         let (events_tx, _) = broadcast::channel(16);
         let (input_tx, _) = broadcast::channel(512);
         Self {
@@ -53,6 +53,11 @@ impl Hub {
         let mon_list = self.monitors.read().map(|g| g.clone()).unwrap_or_default();
         let idx = self.active_monitor.load(Ordering::Relaxed);
         let active = mon_list.get(idx).or_else(|| mon_list.first());
+        let encoder = if self.h264.load(Ordering::Relaxed) {
+            crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
+        } else {
+            "jpeg".to_string()
+        };
         HelperEvent::Hello {
             width: active.map(|m| m.width).unwrap_or(0),
             height: active.map(|m| m.height).unwrap_or(0),
@@ -61,6 +66,8 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
+            version: Some("2.1.0".to_string()),
+            encoder: Some(encoder),
         }
     }
 }
@@ -94,18 +101,31 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
 
     let mut frames = hub.frames_tx.subscribe();
     let mut events = hub.events_tx.subscribe();
+    let mut wait_h264_keyframe = false;
 
     loop {
         tokio::select! {
             // Outbound: encoded frames -> Node as binary.
             frame = frames.recv() => match frame {
                 Ok(bytes) => {
+                    let is_h264 = bytes.len() > 1 && bytes[0] == 0x48;
+                    let is_key = is_h264 && bytes[1] == 1;
+                    if is_h264 && wait_h264_keyframe && !is_key {
+                        continue;
+                    }
+                    if is_key {
+                        wait_h264_keyframe = false;
+                    }
                     if sink.send(Message::Binary(bytes)).await.is_err() {
                         break;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(n)) => {
-                    log::debug!("client lagged, dropped {n} frames");
+                    log::debug!("client lagged, dropped {n} frames — waiting for clean IDR keyframe");
+                    if hub.h264.load(Ordering::Relaxed) {
+                        wait_h264_keyframe = true;
+                        hub.force_keyframe.store(true, Ordering::Relaxed);
+                    }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -139,6 +159,7 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                             if use_h264 {
                                 hub.force_keyframe.store(true, Ordering::Relaxed);
                             }
+                            let _ = hub.events_tx.send(hub.current_hello());
                             log::info!("video stream set: codec={codec} fps={eff_fps} max_w={eff_w} bitrate={}kbps", hub.target_bitrate_kbps.load(Ordering::Relaxed));
                         }
                         Ok(InputCommand::Keyframe {}) => {

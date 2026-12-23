@@ -46,6 +46,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _gameMode = MutableStateFlow(false)
     val gameMode: StateFlow<Boolean> = _gameMode.asStateFlow()
 
+    /** Standalone 3D camera swipe look mode (works even without virtual gamepad buttons!). */
+    private val _cameraLookMode = MutableStateFlow(false)
+    val cameraLookMode: StateFlow<Boolean> = _cameraLookMode.asStateFlow()
+
     private val _gameProfile = MutableStateFlow(genshinPreset())
     val gameProfile: StateFlow<GameOverlayProfile> = _gameProfile.asStateFlow()
 
@@ -73,6 +77,14 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     /** Host OS platform reported by bridge ("win32" | "darwin" | "linux"). */
     private val _hostPlatform = MutableStateFlow<String?>(null)
     val hostPlatform: StateFlow<String?> = _hostPlatform.asStateFlow()
+
+    /** Reported desktop-helper version (null means outdated pre-v2.1 helper running on PC!). */
+    private val _helperVersion = MutableStateFlow<String?>(null)
+    val helperVersion: StateFlow<String?> = _helperVersion.asStateFlow()
+
+    /** Active video encoder reported by desktop-helper ("h264_nvenc" / "h264_amf" / "openh264" / "jpeg"). */
+    private val _activeEncoder = MutableStateFlow<String?>(null)
+    val activeEncoder: StateFlow<String?> = _activeEncoder.asStateFlow()
 
     @Volatile private var lastAuthWarnMs: Long = 0L
 
@@ -121,6 +133,16 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
 
         viewModelScope.launch {
+            repo.socket.connected.collect { isConn ->
+                if (isConn && _active.value) {
+                    pushStreamConfig(_streamPreset.value)
+                    updateWatching()
+                    loadMonitors()
+                }
+            }
+        }
+
+        viewModelScope.launch {
             while (true) {
                 if (_active.value && _auto.value) {
                     repo.socket.send("""{"action":"watch_screen"}""")
@@ -159,7 +181,15 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun setGameMode(enabled: Boolean) {
         _gameMode.value = enabled
+        if (enabled) _cameraLookMode.value = false
         // Entering Game Mode automatically switches to 60fps H.264 ultra-low-latency streaming!
+        if (enabled && _streamPreset.value.codec != "h264") {
+            setStreamPreset(StreamQualityPreset.STREAM_60_FAST)
+        }
+    }
+
+    fun setCameraLookMode(enabled: Boolean) {
+        _cameraLookMode.value = enabled
         if (enabled && _streamPreset.value.codec != "h264") {
             setStreamPreset(StreamQualityPreset.STREAM_60_FAST)
         }
@@ -240,6 +270,8 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 }
                 _activeMonitor.value = resp.activeMonitor
                 _helperConnected.value = resp.connected
+                _helperVersion.value = resp.helperVersion
+                _activeEncoder.value = resp.encoder
                 if (resp.platform != null) {
                     _hostPlatform.value = resp.platform
                 }

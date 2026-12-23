@@ -267,11 +267,12 @@ fun GameOverlay(
                                         } else if (pid == camPointer) {
                                             val delta = pos - camLastPos
                                             camLastPos = pos
-                                            if (!camMoved && (pos - camStartPos).getDistance() > 10f) {
+                                            // Ultra-responsive 2.5px threshold (like native mobile Genshin camera swipe!)
+                                            if (!camMoved && (pos - camStartPos).getDistance() > 2.5f) {
                                                 camMoved = true
                                             }
                                             if (camMoved && delta != Offset.Zero) {
-                                                val sens = latestProfile.cameraSensitivity * 1.85f
+                                                val sens = latestProfile.cameraSensitivity * 2.4f
                                                 camCarryX += delta.x * sens
                                                 camCarryY += delta.y * sens
                                                 val sendX = camCarryX.toInt()

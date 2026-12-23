@@ -104,5 +104,9 @@ pub enum HelperEvent {
         elevated: bool,
         #[serde(default = "default_true")]
         keep_awake: bool,
+        #[serde(default)]
+        version: Option<String>,
+        #[serde(default)]
+        encoder: Option<String>,
     },
 }

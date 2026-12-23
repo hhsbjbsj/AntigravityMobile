@@ -32,6 +32,8 @@ let monitors = [];
 let pairingCode = null;
 let elevated = false;
 let keepAwake = true;
+let helperVersion = null;
+let encoderName = null;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
 let latestH264Key = null; // last tagged H.264 IDR keyframe packet
 let lastKeyReqAt = 0;
@@ -92,8 +94,10 @@ function connect() {
                     pairingCode = msg.pairing_code ?? null;
                     elevated = Boolean(msg.elevated);
                     if (typeof msg.keep_awake === 'boolean') keepAwake = msg.keep_awake;
-                    helperEvents.emit('hello', { geometry, monitors, pairingCode, elevated, keepAwake });
-                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1}, elevated=${elevated}, keepAwake=${keepAwake})`);
+                    if (typeof msg.version === 'string') helperVersion = msg.version;
+                    if (typeof msg.encoder === 'string') encoderName = msg.encoder;
+                    helperEvents.emit('hello', { geometry, monitors, pairingCode, elevated, keepAwake, version: helperVersion, encoder: encoderName });
+                    console.log(`🖥️  Helper v${helperVersion || '1.x'} capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1}, elevated=${elevated}, encoder=${encoderName || 'jpeg'})`);
                 }
             } catch (e) { /* ignore malformed control msg */ }
         }
@@ -186,6 +190,8 @@ export function requestKeyframe() {
 export function isConnected() { return connected; }
 export function isElevated() { return elevated; }
 export function isKeepAwake() { return keepAwake; }
+export function getHelperVersion() { return helperVersion; }
+export function getEncoderName() { return encoderName; }
 export function getGeometry() { return geometry; }
 export function getMonitors() { return monitors; }
 export function getPairingCode() { return pairingCode; }

@@ -96,6 +96,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val streamPreset by screenVm.streamPreset.collectAsStateWithLifecycle()
     val liveFps by screenVm.liveFps.collectAsStateWithLifecycle()
     val gameMode by screenVm.gameMode.collectAsStateWithLifecycle()
+    val cameraLookMode by screenVm.cameraLookMode.collectAsStateWithLifecycle()
     val gameProfile by screenVm.gameProfile.collectAsStateWithLifecycle()
     val screenAuto by screenVm.autoRefresh.collectAsStateWithLifecycle()
     val cursorSize by screenVm.cursorSize.collectAsStateWithLifecycle()
@@ -107,6 +108,8 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val activeMonitor by screenVm.activeMonitor.collectAsStateWithLifecycle()
     val helperConnected by screenVm.helperConnected.collectAsStateWithLifecycle()
     val helperElevated by screenVm.helperElevated.collectAsStateWithLifecycle()
+    val helperVersion by screenVm.helperVersion.collectAsStateWithLifecycle()
+    val activeEncoder by screenVm.activeEncoder.collectAsStateWithLifecycle()
     val inputAuthorized by screenVm.inputAuthorized.collectAsStateWithLifecycle()
     val hostPlatform by screenVm.hostPlatform.collectAsStateWithLifecycle()
     val savedHosts by repo.savedHosts.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -283,6 +286,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     streamPreset = streamPreset,
                     liveFps = liveFps,
                     gameMode = gameMode,
+                    cameraLookMode = cameraLookMode,
                     gameProfile = gameProfile,
                     autoRefresh = screenAuto,
                     cursorSize = cursorSize,
@@ -294,6 +298,8 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     activeMonitor = activeMonitor,
                     helperConnected = helperConnected,
                     helperElevated = helperElevated,
+                    helperVersion = helperVersion,
+                    activeEncoder = activeEncoder,
                     inputAuthorized = inputAuthorized,
                     hostPlatform = hostPlatform,
                     isFullscreen = screenFullscreen,
@@ -303,6 +309,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onRequestKeyframe = { screenVm.requestKeyframe() },
                     onFpsUpdate = { screenVm.updateLiveFps(it) },
                     onSetGameMode = { screenVm.setGameMode(it) },
+                    onSetCameraLookMode = { screenVm.setCameraLookMode(it) },
                     onGameProfileChange = { screenVm.updateGameProfile(it) },
                     onGameProfileSave = { screenVm.persistGameProfile(it) },
                     onKeyHold = { key, down -> screenVm.keyHold(key, down) },

@@ -108,6 +108,7 @@ fun ScreenScreen(
     streamPreset: StreamQualityPreset,
     liveFps: Int,
     gameMode: Boolean,
+    cameraLookMode: Boolean = false,
     gameProfile: GameOverlayProfile,
     autoRefresh: Boolean,
     cursorSize: Int,
@@ -119,6 +120,8 @@ fun ScreenScreen(
     activeMonitor: Int,
     helperConnected: Boolean? = null,
     helperElevated: Boolean? = null,
+    helperVersion: String? = null,
+    activeEncoder: String? = null,
     inputAuthorized: Boolean? = null,
     hostPlatform: String? = null,
     isFullscreen: Boolean,
@@ -128,6 +131,7 @@ fun ScreenScreen(
     onRequestKeyframe: () -> Unit,
     onFpsUpdate: (Int) -> Unit,
     onSetGameMode: (Boolean) -> Unit,
+    onSetCameraLookMode: (Boolean) -> Unit = {},
     onGameProfileChange: (GameOverlayProfile) -> Unit,
     onGameProfileSave: (GameOverlayProfile) -> Unit,
     onKeyHold: (String, Boolean) -> Unit,
@@ -304,7 +308,8 @@ fun ScreenScreen(
                 val h = currentFrame.height.toFloat()
                 if (h > 0) imgAspect = w / h
             }
-            val useHardwareH264 = streamPreset.codec == "h264" && helperConnected == true
+            val helperOutdated = helperConnected == true && helperVersion == null
+            val useHardwareH264 = streamPreset.codec == "h264" && helperConnected == true && !helperOutdated
             if (useHardwareH264 && liveFps > 0) everLoaded = true
 
             Box(
@@ -778,6 +783,69 @@ fun ScreenScreen(
                 }
             }
 
+            // Standalone 3D Camera Swipe Overlay (swipe anywhere on screen to rotate 3D camera,
+            // without needing virtual gamepad buttons on screen!).
+            if (cameraLookMode && !gameMode) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(gameProfile.cameraSensitivity) {
+                            awaitPointerEventScope {
+                                var activeId: PointerId? = null
+                                var startPos = Offset.Zero
+                                var lastPos = Offset.Zero
+                                var startMs = 0L
+                                var moved = false
+                                var carryX = 0f
+                                var carryY = 0f
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    for (change in event.changes) {
+                                        val pid = change.id
+                                        val pos = change.position
+                                        if (change.pressed && !change.previousPressed && activeId == null) {
+                                            activeId = pid
+                                            startPos = pos
+                                            lastPos = pos
+                                            startMs = change.uptimeMillis
+                                            moved = false
+                                            carryX = 0f
+                                            carryY = 0f
+                                            change.consume()
+                                        } else if (change.pressed && pid == activeId) {
+                                            val delta = pos - lastPos
+                                            lastPos = pos
+                                            if (!moved && (pos - startPos).getDistance() > 2.5f) {
+                                                moved = true
+                                            }
+                                            if (moved && delta != Offset.Zero) {
+                                                val sens = gameProfile.cameraSensitivity * 2.4f
+                                                carryX += delta.x * sens
+                                                carryY += delta.y * sens
+                                                val sx = carryX.toInt()
+                                                val sy = carryY.toInt()
+                                                if (sx != 0 || sy != 0) {
+                                                    carryX -= sx
+                                                    carryY -= sy
+                                                    onRelMove(sx, sy)
+                                                }
+                                            }
+                                            change.consume()
+                                        } else if (!change.pressed && pid == activeId) {
+                                            if (!moved && (change.uptimeMillis - startMs) < 220L) {
+                                                onRelButton("left", true)
+                                                onRelButton("left", false)
+                                            }
+                                            activeId = null
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                )
+            }
+
             // Virtual Gamepad / Keyboard Mapping Overlay (Genshin Impact / FPS / Custom)
             if (gameMode) {
                 GameOverlay(
@@ -823,6 +891,22 @@ fun ScreenScreen(
                 ) {
                     Text(
                         text = "仅预览（未配对）· 请在设置扫码或输入6位配对码解锁操控",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            } else if (helperOutdated && !dismissElevationHint) {
+                Surface(
+                    onClick = { dismissElevationHint = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xE6B45309),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "电脑端桌面助手是旧版 · 请右键电脑托盘「重启服务」升级（解锁显卡60fps与3D转视角）×",
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
@@ -893,6 +977,22 @@ fun ScreenScreen(
                     }
                     // Compact stream quality preset toggle (no noisy live FPS counter)
                     OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
+                    Surface(
+                        onClick = { onSetCameraLookMode(!cameraLookMode) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (cameraLookMode) Color(0xDD0284C7) else Color(0xCC1E1E24),
+                        contentColor = Color.White,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    ) {
+                        Text(
+                            text = if (cameraLookMode) "3D视角·开" else "3D视角",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
                     // One-tap Game Streaming Mode (Landscape Fullscreen + H.264 60fps + Genshin Keymap!)
                     Surface(
                         onClick = {
@@ -982,6 +1082,24 @@ fun ScreenScreen(
                                 }
                             }
                             OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
+                            Surface(
+                                onClick = {
+                                    if (gameMode) onSetGameMode(false)
+                                    onSetCameraLookMode(!cameraLookMode)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (cameraLookMode && !gameMode) Color(0xFF0284C7) else Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
+                            ) {
+                                Text(
+                                    text = "3D视角",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val next = !gameMode
