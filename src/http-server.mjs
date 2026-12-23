@@ -3389,7 +3389,7 @@ HelperBridge.helperEvents.on('frame', (buf) => {
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
     const isH264 = buf.length > 1 && buf[0] === 0x48;
     const isH264Key = isH264 && buf[1] === 1;
-    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 1024 * 1024 : 384 * 1024);
+    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 2 * 1024 * 1024 : 1024 * 1024);
 
     for (const ws of clients) {
         if (ws.readyState !== WebSocket.OPEN) continue;

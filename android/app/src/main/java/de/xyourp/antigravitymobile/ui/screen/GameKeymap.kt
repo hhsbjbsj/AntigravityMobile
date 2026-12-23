@@ -35,15 +35,16 @@ data class GameOverlayProfile(
 
 enum class StreamQualityPreset(
     val label: String,
+    val shortLabel: String,
     val codec: String,
     val fps: Int,
     val bitrateKbps: Int,
     val maxW: Int,
 ) {
-    STREAM_60_FAST("极速 60fps · 720p", "h264", 60, 4500, 1280),
-    STREAM_60_HD("超清 60fps · 900p", "h264", 60, 7500, 1600),
-    STREAM_30_SAVER("省流 30fps · 720p", "h264", 30, 2200, 1280),
-    DESKTOP_JPEG("桌面原画 · JPEG", "jpeg", 20, 4000, 1440),
+    STREAM_60_FAST("超清 1080p · 60fps", "超清", "h264", 60, 10000, 1920),
+    STREAM_60_HD("原画高码 · 60fps", "原画", "h264", 60, 15000, 2560),
+    STREAM_30_SAVER("省流 720p · 30fps", "省流", "h264", 30, 4000, 1280),
+    DESKTOP_JPEG("桌面兼容 · JPEG", "桌面", "jpeg", 20, 4000, 1440),
 }
 
 /** Curated Genshin Impact (原神) mobile-style ergonomics layout. */

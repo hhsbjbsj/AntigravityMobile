@@ -27,12 +27,12 @@ pub struct H264 {
 impl H264 {
     pub fn new(fps: u32, bitrate_bps: u32) -> Result<Self, String> {
         let clamped_fps = fps.clamp(10, 60);
-        let clamped_bps = bitrate_bps.clamp(800_000, 12_000_000);
+        let clamped_bps = bitrate_bps.clamp(1_500_000, 16_000_000);
         let config = EncoderConfig::new()
             .set_bitrate_bps(clamped_bps)
             .max_frame_rate(clamped_fps as f32)
-            .rate_control_mode(RateControlMode::Bitrate)
-            .usage_type(UsageType::CameraVideoRealTime)
+            .rate_control_mode(RateControlMode::Quality)
+            .usage_type(UsageType::ScreenContentRealTime)
             .enable_skip_frame(false)
             .set_multiple_thread_idc(0); // auto multi-thread across CPU cores
         let enc = Encoder::with_api_config(OpenH264API::from_source(), config)

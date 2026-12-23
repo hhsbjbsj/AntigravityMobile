@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -732,38 +733,44 @@ fun ScreenScreen(
                         modifier = Modifier.fillMaxSize().graphicsLayer(
                             scaleX = scale, scaleY = scale,
                             translationX = offset.x, translationY = offset.y,
-                        ).drawWithContent {
-                            drawContent()
-                            if (inputMode == InputMode.Mouse) {
-                                val cw = size.width
-                                val ch = size.height
-                                val fitW = if (cw / ch > imgAspect) ch * imgAspect else cw
-                                val fitH = if (cw / ch > imgAspect) ch else cw / imgAspect
-                                val bx = (cw - fitW) / 2f
-                                val by = (ch - fitH) / 2f
-                                
-                                val cx = bx + virtualCursor.x * fitW
-                                val cy = by + virtualCursor.y * fitH
-                                
-                                val sizePx = cursorSize.dp.toPx()
-                                val offsetYPx = cursorOffsetY.dp.toPx()
-                                // Cursor hotspot = the logo apex (where green meets red) within
-                                // the 250x250 art: (125.4, 10.4) -> normalised (0.50, 0.042). Pin
-                                // that point to the click position and rotate about it, so the tip
-                                // stays exactly on target regardless of size or tilt.
-                                val hotspotX = 0.502f
-                                val hotspotY = 0.042f
-                                val pivot = androidx.compose.ui.geometry.Offset(hotspotX * sizePx, hotspotY * sizePx)
-                                translate(left = cx - hotspotX * sizePx, top = cy - hotspotY * sizePx + offsetYPx) {
-                                    rotate(cursorTilt, pivot = pivot) {
-                                        with(cursorPainter) {
-                                            draw(size = androidx.compose.ui.geometry.Size(sizePx, sizePx), alpha = cursorAlpha)
-                                        }
-                                    }
+                        ),
+                    )
+                }
+
+                // Always draw the native Antigravity rainbow virtual cursor on top of BOTH
+                // hardware H.264 SurfaceView and JPEG Image when in Mouse mode!
+                if (inputMode == InputMode.Mouse && !gameMode) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = if (useHardwareH264) 1f else scale,
+                                scaleY = if (useHardwareH264) 1f else scale,
+                                translationX = if (useHardwareH264) 0f else offset.x,
+                                translationY = if (useHardwareH264) 0f else offset.y,
+                            ),
+                    ) {
+                        val cw = size.width
+                        val ch = size.height
+                        val fitW = if (cw / ch > imgAspect) ch * imgAspect else cw
+                        val fitH = if (cw / ch > imgAspect) ch else cw / imgAspect
+                        val bx = (cw - fitW) / 2f
+                        val by = (ch - fitH) / 2f
+                        val cx = bx + virtualCursor.x * fitW
+                        val cy = by + virtualCursor.y * fitH
+                        val sizePx = cursorSize.dp.toPx()
+                        val offsetYPx = cursorOffsetY.dp.toPx()
+                        val hotspotX = 0.502f
+                        val hotspotY = 0.042f
+                        val pivot = androidx.compose.ui.geometry.Offset(hotspotX * sizePx, hotspotY * sizePx)
+                        translate(left = cx - hotspotX * sizePx, top = cy - hotspotY * sizePx + offsetYPx) {
+                            rotate(cursorTilt, pivot = pivot) {
+                                with(cursorPainter) {
+                                    draw(size = androidx.compose.ui.geometry.Size(sizePx, sizePx), alpha = cursorAlpha)
                                 }
                             }
-                        },
-                    )
+                        }
+                    }
                 }
 
                 if (!useHardwareH264 && (!everLoaded || currentFrame == null)) {
@@ -884,10 +891,8 @@ fun ScreenScreen(
                             offset = Offset.Zero
                         }
                     }
-                    // Stream codec/FPS badge (tap to cycle 60fps H.264 / 900p HD / 30fps / JPEG)
-                    OverlayChip(
-                        label = if (useHardwareH264 && liveFps > 0) "⚡ ${liveFps}fps" else if (useHardwareH264) "⚡ 60fps" else "JPEG",
-                    ) { onCycleStreamPreset() }
+                    // Compact stream quality preset toggle (no noisy live FPS counter)
+                    OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
                     // One-tap Game Streaming Mode (Landscape Fullscreen + H.264 60fps + Genshin Keymap!)
                     Surface(
                         onClick = {
@@ -976,9 +981,7 @@ fun ScreenScreen(
                                     offset = Offset.Zero
                                 }
                             }
-                            OverlayChip(
-                                label = if (useHardwareH264 && liveFps > 0) "⚡ ${liveFps}fps · ${streamPreset.maxW}p" else streamPreset.label.substringBefore(" ·"),
-                            ) { onCycleStreamPreset() }
+                            OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
                             IconButton(
                                 onClick = {
                                     val next = !gameMode

@@ -40,9 +40,9 @@ impl Hub {
             events_tx,
             input_tx,
             h264: Arc::new(AtomicBool::new(false)),
-            target_fps: Arc::new(AtomicU32::new(20)),
-            target_bitrate_kbps: Arc::new(AtomicU32::new(5000)),
-            target_max_w: Arc::new(AtomicU32::new(1440)),
+            target_fps: Arc::new(AtomicU32::new(60)),
+            target_bitrate_kbps: Arc::new(AtomicU32::new(10000)),
+            target_max_w: Arc::new(AtomicU32::new(1920)),
             force_keyframe: Arc::new(AtomicBool::new(false)),
             monitors: Arc::new(RwLock::new(Vec::new())),
             active_monitor: Arc::new(AtomicUsize::new(0)),
@@ -132,9 +132,9 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                             let eff_fps = fps.unwrap_or(default_fps).clamp(10, 60);
                             hub.target_fps.store(eff_fps, Ordering::Relaxed);
                             if let Some(br) = bitrate_kbps {
-                                hub.target_bitrate_kbps.store(br.clamp(800, 12000), Ordering::Relaxed);
+                                hub.target_bitrate_kbps.store(br.clamp(800, 20000), Ordering::Relaxed);
                             }
-                            let eff_w = max_w.unwrap_or(if use_h264 { 1280 } else { 1440 }).clamp(640, 2560);
+                            let eff_w = max_w.unwrap_or(if use_h264 { 1920 } else { 1440 }).clamp(640, 2560);
                             hub.target_max_w.store(eff_w, Ordering::Relaxed);
                             if use_h264 {
                                 hub.force_keyframe.store(true, Ordering::Relaxed);

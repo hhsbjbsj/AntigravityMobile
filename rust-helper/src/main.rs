@@ -3,6 +3,7 @@
 mod antigravity;
 mod capture;
 mod h264;
+mod hw_stream;
 mod input;
 mod power;
 mod protocol;

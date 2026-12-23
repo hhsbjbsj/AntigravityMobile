@@ -271,7 +271,7 @@ fun GameOverlay(
                                                 camMoved = true
                                             }
                                             if (camMoved && delta != Offset.Zero) {
-                                                val sens = latestProfile.cameraSensitivity * 1.15f
+                                                val sens = latestProfile.cameraSensitivity * 1.85f
                                                 camCarryX += delta.x * sens
                                                 camCarryY += delta.y * sens
                                                 val sendX = camCarryX.toInt()

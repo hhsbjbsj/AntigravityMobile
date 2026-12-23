@@ -610,6 +610,22 @@ fn run_once(
         }
 
         let use_h264 = stream_cfg.h264.load(Ordering::Relaxed);
+
+        // On Windows, prefer zero-copy GPU VRAM capture + hardware H.264 (NVENC/AMF/QSV/MF)
+        // when in H.264 mode — 1080p60 at ~0% CPU and crystal clarity (Sunshine/Moonlight style)!
+        #[cfg(windows)]
+        if use_h264 && crate::hw_stream::is_available() {
+            // Release DXGI scrap capturer while ffmpeg ddagrab owns the output duplication
+            drop(cap);
+            match crate::hw_stream::run_windows_hw_h264(idx, frames_tx, active_monitor, stream_cfg) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    log::warn!("GPU hw H.264 stream exited ({e}), falling back to built-in capture");
+                    return Err(e);
+                }
+            }
+        }
+
         let cur_fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(10, 60);
         let frame_interval = Duration::from_micros(1_000_000 / cur_fps as u64);
 
