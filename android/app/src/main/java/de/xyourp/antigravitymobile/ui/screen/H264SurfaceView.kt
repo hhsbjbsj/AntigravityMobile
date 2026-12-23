@@ -315,7 +315,7 @@ private class H264DecoderController(
                             fpsWindowStart = now
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (_e: Throwable) {
                     // Transient flush or surface teardown — loop exits cleanly if detached
                     if (!isActive || codec == null) break
                 }

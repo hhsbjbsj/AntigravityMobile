@@ -45,7 +45,14 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle.log; then
+            grep -E '^e: |FAILURE:|What went wrong|Caused by:|Unresolved reference|error:' gradle.log | head -n 25 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Package APK with Version
         run: |
@@ -158,12 +165,13 @@ jobs:
       - name: Build macOS desktop-helper (Universal arm64 + x86_64)
         working-directory: rust-helper
         run: |
+          set -o pipefail
           rustup target add aarch64-apple-darwin x86_64-apple-darwin || true
           mkdir -p target/release
           ARM_OK=0
           X86_OK=0
-          if cargo build --release --target aarch64-apple-darwin; then ARM_OK=1; fi
-          if cargo build --release --target x86_64-apple-darwin; then X86_OK=1; fi
+          if cargo build --release --target aarch64-apple-darwin 2>&1 | tee arm64.log; then ARM_OK=1; fi
+          if cargo build --release --target x86_64-apple-darwin 2>&1 | tee x86.log; then X86_OK=1; fi
           if [ "$ARM_OK" -eq 1 ] && [ "$X86_OK" -eq 1 ]; then
             lipo -create \
               target/aarch64-apple-darwin/release/desktop-helper \
@@ -177,6 +185,9 @@ jobs:
             cp target/x86_64-apple-darwin/release/desktop-helper target/release/desktop-helper
             echo "Built macOS x86_64 binary"
           else
+            grep -E '^error(\[|:)|--> ' arm64.log x86.log | head -n 25 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
             echo "Both macOS targets failed" >&2
             exit 1
           fi
