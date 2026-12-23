@@ -395,6 +395,12 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun gitDiff(file: String, staged: Boolean): GitDiff =
         json.decodeFromString(getRaw("/api/git/diff?file=${encode(file)}&staged=${if (staged) 1 else 0}"))
 
+    suspend fun gitLog(limit: Int = 12): GitLogResponse =
+        json.decodeFromString(getRaw("/api/git/log?limit=$limit"))
+
+    suspend fun gitCommitDiff(hash: String): GitDiff =
+        json.decodeFromString(getRaw("/api/git/commit-diff?hash=${encode(hash)}"))
+
     suspend fun gitBranches(): GitBranches =
         json.decodeFromString(getRaw("/api/git/branches"))
 

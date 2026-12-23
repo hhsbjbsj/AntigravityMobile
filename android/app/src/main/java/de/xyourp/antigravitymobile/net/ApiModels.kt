@@ -208,8 +208,24 @@ data class GitStatus(
 @Serializable
 data class GitDiff(
     val file: String? = null,
+    val hash: String? = null,
     val staged: Boolean = false,
     val diff: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class GitCommit(
+    val hash: String = "",
+    val shortHash: String = "",
+    val subject: String = "",
+    val timeAgo: String = "",
+    val author: String = "",
+)
+
+@Serializable
+data class GitLogResponse(
+    val commits: List<GitCommit> = emptyList(),
     val error: String? = null,
 )
 

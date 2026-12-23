@@ -21,8 +21,8 @@ data class ChatState(
     val hydrating: Boolean = false,
     val sending: Boolean = false,
     val error: String? = null,
-    /** Collapse the granular chain-of-thought step timeline. */
-    val hideCot: Boolean = false,
+    /** Collapse the granular chain-of-thought step timeline by default; tap Brain icon to toggle all. */
+    val hideCot: Boolean = true,
     val showConversations: Boolean = false,
     val openArtifact: Artifact? = null,
 )

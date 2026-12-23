@@ -111,6 +111,44 @@ export async function branches(dir) {
     return { current, branches: all };
 }
 
+/** Recent commits so the in-chat Changes drawer stays useful even when working tree is clean. */
+export async function recentCommits(dir, limit = 12) {
+    if (!(await isRepo(dir))) return { commits: [] };
+    const n = Math.max(1, Math.min(30, Number(limit) || 12));
+    try {
+        const out = await git(dir, ['log', `-n`, String(n), '--pretty=format:%H%x1f%h%x1f%s%x1f%cr%x1f%an']);
+        const commits = out
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(Boolean)
+            .map(line => {
+                const [hash, shortHash, subject, timeAgo, author] = line.split('\x1f');
+                return { hash, shortHash, subject, timeAgo, author };
+            });
+        return { commits };
+    } catch (e) {
+        return { commits: [], error: e.message };
+    }
+}
+
+/** Unified patch + stat for a specific commit hash. */
+export async function commitDiff(dir, hash) {
+    const clean = String(hash || '').trim();
+    if (!/^[0-9a-f]{4,40}$/i.test(clean)) {
+        return { hash: clean, diff: '', error: 'Invalid commit hash' };
+    }
+    try {
+        const out = await git(dir, ['show', '--stat', '--patch', '--no-color', clean]);
+        const maxLen = 120 * 1024;
+        return {
+            hash: clean,
+            diff: out.length > maxLen ? out.slice(0, maxLen) + '\n... (diff truncated)' : out,
+        };
+    } catch (e) {
+        return { hash: clean, diff: '', error: e.message };
+    }
+}
+
 // --- write operations (no push) ---
 
 export async function stage(dir, file) {

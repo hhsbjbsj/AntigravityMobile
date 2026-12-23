@@ -2672,6 +2672,24 @@ app.get('/api/git/branches', async (req, res) => {
     }
 });
 
+app.get('/api/git/log', async (req, res) => {
+    try {
+        res.json(await Git.recentCommits(gitDir(req), req.query.limit || 12));
+    } catch (e) {
+        res.status(500).json({ commits: [], error: e.message });
+    }
+});
+
+app.get('/api/git/commit-diff', async (req, res) => {
+    try {
+        const hash = req.query.hash;
+        if (!hash) return res.status(400).json({ error: 'hash required' });
+        res.json(await Git.commitDiff(gitDir(req), hash));
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.post('/api/git/stage', async (req, res) => {
     try { res.json(await Git.stage(gitDir(req), req.body.file)); }
     catch (e) { res.status(500).json({ success: false, error: e.message }); }

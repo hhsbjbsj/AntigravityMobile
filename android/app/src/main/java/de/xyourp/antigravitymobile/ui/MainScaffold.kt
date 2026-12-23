@@ -408,6 +408,12 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                 val staged = file.x != "." && file.x != "?" && file.y == "."
                 repo.api.gitDiff(file.path, staged).diff.orEmpty()
             },
+            onLoadRecentCommits = {
+                repo.api.gitLog(12).commits
+            },
+            onLoadCommitDiff = { commit ->
+                repo.api.gitCommitDiff(commit.hash).diff.orEmpty()
+            },
             onDismiss = { showChangesSheet = false },
         )
     }

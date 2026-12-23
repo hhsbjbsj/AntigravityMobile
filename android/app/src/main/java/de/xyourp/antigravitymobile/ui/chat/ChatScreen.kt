@@ -416,7 +416,7 @@ private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (St
 
 @Composable
 private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
-    var expanded by remember(hideCot) { mutableStateOf(!hideCot && msg.working) }
+    var expanded by remember(hideCot) { mutableStateOf(!hideCot) }
     val hasSteps = msg.activity.isNotEmpty()
     Surface(
         onClick = { if (hasSteps) expanded = !expanded },
