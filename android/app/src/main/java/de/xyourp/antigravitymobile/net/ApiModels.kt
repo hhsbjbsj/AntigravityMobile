@@ -435,6 +435,7 @@ data class MonitorsResponse(
     val connected: Boolean = false,
     val elevated: Boolean? = null,
     val authorized: Boolean? = null,
+    val platform: String? = null,
     val activeMonitor: Int = 0,
     val monitors: List<MonitorInfo> = emptyList(),
     val success: Boolean = true,

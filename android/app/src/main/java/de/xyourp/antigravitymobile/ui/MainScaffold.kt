@@ -104,6 +104,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val helperConnected by screenVm.helperConnected.collectAsStateWithLifecycle()
     val helperElevated by screenVm.helperElevated.collectAsStateWithLifecycle()
     val inputAuthorized by screenVm.inputAuthorized.collectAsStateWithLifecycle()
+    val hostPlatform by screenVm.hostPlatform.collectAsStateWithLifecycle()
     val savedHosts by repo.savedHosts.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeConn by repo.settings.collectAsStateWithLifecycle(initialValue = de.xyourp.antigravitymobile.data.ConnectionSettings())
     val scope = rememberCoroutineScope()
@@ -285,6 +286,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     helperConnected = helperConnected,
                     helperElevated = helperElevated,
                     inputAuthorized = inputAuthorized,
+                    hostPlatform = hostPlatform,
                     isFullscreen = screenFullscreen,
                     onSelectMonitor = { screenVm.selectMonitor(it) },
                     onToggleFullscreen = { screenFullscreen = !screenFullscreen },

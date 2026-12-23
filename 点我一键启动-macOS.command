@@ -43,10 +43,13 @@ else
   echo "[1/3] 检测到 Antigravity 已在运行。"
 fi
 
-# 4. 清理旧的端口 5000 / desktop-helper 进程
+# 4. 清理旧的端口 5000 / desktop-helper 进程（兼容 macOS BSD xargs）
 echo "[2/3] 正在清理旧的服务进程..."
 pkill -f "rust-helper/target/release/desktop-helper" 2>/dev/null || true
-lsof -tiTCP:5000 -sTCP:LISTEN 2>/dev/null | xargs -r kill -9 2>/dev/null || true
+OLD_PIDS=$(lsof -tiTCP:5000 -sTCP:LISTEN 2>/dev/null || true)
+if [ -n "$OLD_PIDS" ]; then
+  kill -9 $OLD_PIDS 2>/dev/null || true
+fi
 
 export MOBILE_SKIP_AUTH_PROMPT=1
 

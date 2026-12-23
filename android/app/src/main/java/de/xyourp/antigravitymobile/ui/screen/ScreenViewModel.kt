@@ -51,6 +51,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _inputAuthorized = MutableStateFlow<Boolean?>(null)
     val inputAuthorized: StateFlow<Boolean?> = _inputAuthorized.asStateFlow()
 
+    /** Host OS platform reported by bridge ("win32" | "darwin" | "linux"). */
+    private val _hostPlatform = MutableStateFlow<String?>(null)
+    val hostPlatform: StateFlow<String?> = _hostPlatform.asStateFlow()
+
     @Volatile private var lastAuthWarnMs: Long = 0L
 
     private val _active = MutableStateFlow(false)
@@ -118,6 +122,9 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 }
                 _activeMonitor.value = resp.activeMonitor
                 _helperConnected.value = resp.connected
+                if (resp.platform != null) {
+                    _hostPlatform.value = resp.platform
+                }
                 if (resp.authorized != null) {
                     _inputAuthorized.value = resp.authorized
                 }

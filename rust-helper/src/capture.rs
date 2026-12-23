@@ -154,6 +154,7 @@ mod mac_monitors {
         fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
         fn CGDisplayIsMain(display: CGDirectDisplayID) -> u32;
         fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
     }
 
     pub struct MacMonitorRect {
@@ -166,6 +167,10 @@ mod mac_monitors {
 
     pub fn has_screen_capture_access() -> bool {
         unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    pub fn request_screen_capture_access() -> bool {
+        unsafe { CGRequestScreenCaptureAccess() }
     }
 
     pub fn list_mac_monitors() -> Vec<MacMonitorRect> {
@@ -198,8 +203,9 @@ pub fn enable_dpi_awareness() {
     {
         if !mac_monitors::has_screen_capture_access() {
             log::warn!(
-                "macOS Screen Recording permission not granted yet — please enable Terminal / desktop-helper in System Settings -> Privacy & Security -> Screen Recording"
+                "macOS Screen Recording permission not granted yet — requesting access (System Settings -> Privacy & Security -> Screen Recording)"
             );
+            mac_monitors::request_screen_capture_access();
         }
     }
 }

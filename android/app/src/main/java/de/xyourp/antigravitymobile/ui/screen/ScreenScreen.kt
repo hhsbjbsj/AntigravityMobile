@@ -109,6 +109,7 @@ fun ScreenScreen(
     helperConnected: Boolean? = null,
     helperElevated: Boolean? = null,
     inputAuthorized: Boolean? = null,
+    hostPlatform: String? = null,
     isFullscreen: Boolean,
     onSelectMonitor: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -776,14 +777,18 @@ fun ScreenScreen(
                 Surface(
                     onClick = { dismissElevationHint = true },
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xCC92400E),
+                    color = if (hostPlatform == "darwin") Color(0xD9B91C1C) else Color(0xCC92400E),
                     contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp),
                 ) {
                     Text(
-                        text = "普通权限 · 电脑端管理员运行可操控高权限窗口 ×",
+                        text = if (hostPlatform == "darwin") {
+                            "Mac 未授权辅助功能 · 请在系统设置→隐私→辅助功能勾选终端/desktop-helper ×"
+                        } else {
+                            "普通权限 · 电脑端管理员运行可操控高权限窗口 ×"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )

@@ -45,7 +45,10 @@ fi
 # 4. Extract, un-quarantine, install Node deps, link Desktop shortcut
 echo "[4/4] 正在安装到 $INSTALL_DIR ..."
 pkill -f "rust-helper/target/release/desktop-helper" 2>/dev/null || true
-lsof -tiTCP:5000 -sTCP:LISTEN 2>/dev/null | xargs -r kill -9 2>/dev/null || true
+OLD_PIDS=$(lsof -tiTCP:5000 -sTCP:LISTEN 2>/dev/null || true)
+if [ -n "$OLD_PIDS" ]; then
+  kill -9 $OLD_PIDS 2>/dev/null || true
+fi
 
 mkdir -p "$INSTALL_DIR"
 unzip -o -q "$TMP_ZIP" -d "$INSTALL_DIR"

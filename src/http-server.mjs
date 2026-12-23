@@ -2501,6 +2501,7 @@ app.get('/api/screen/monitors', (req, res) => {
         connected: HelperBridge.isConnected(),
         elevated: HelperBridge.isElevated(),
         authorized: Pairing.isAuthorized(req.get('x-device-token')),
+        platform: process.platform,
         activeMonitor: geom?.monitor ?? 0,
         monitors: list.length > 0
             ? list

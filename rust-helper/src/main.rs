@@ -21,8 +21,10 @@ const DEFAULT_PORT: u16 = 47632;
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    // Ensure physical pixel coordinates match DXGI Desktop Duplication across mixed-DPI displays.
+    // Ensure physical pixel coordinates match DXGI Desktop Duplication across mixed-DPI displays,
+    // and on macOS trigger native Screen Recording + Accessibility permission prompts if needed.
     capture::enable_dpi_awareness();
+    input::prompt_permissions_if_needed();
 
     let port: u16 = std::env::var("HELPER_PORT")
         .or_else(|_| std::env::var("RUSTDESK_HELPER_PORT"))
@@ -92,6 +94,25 @@ async fn main() {
         tokio::spawn(supervisor::supervise_bridge());
     } else {
         log::info!("HELPER_NO_SUPERVISE=1 — running in sidecar mode (Node bridge already active)");
+    }
+
+    // On macOS, watch for Accessibility permission flip so granting it in System Settings
+    // takes effect and notifies the phone immediately without needing a restart.
+    #[cfg(target_os = "macos")]
+    {
+        let hub_watch = hub.clone();
+        tokio::spawn(async move {
+            let mut prev = input::is_elevated();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let now = input::is_elevated();
+                if now != prev {
+                    prev = now;
+                    log::info!("macOS Accessibility permission changed -> trusted={now}");
+                    let _ = hub_watch.events_tx.send(hub_watch.current_hello());
+                }
+            }
+        });
     }
 
     // Serve the localhost WS until killed.
