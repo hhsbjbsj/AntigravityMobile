@@ -272,15 +272,14 @@ private class H264DecoderController(
                 }
 
                 runCatching {
-                    // Queue SPS/PPS with explicit BUFFER_FLAG_CODEC_CONFIG whenever new or on IDR
+                    // Queue SPS/PPS ONLY once (or if SPS/PPS actually changed!) — re-queuing CSD
+                    // on every IDR forces Android MediaCodec to flush/re-init its pipeline repeatedly.
                     val csd = au.csd
                     val prevCsd = lastCsd
                     if (csd != null && (prevCsd == null || !csd.contentEquals(prevCsd))) {
                         if (submitBuffer(dec, csd, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
                             lastCsd = csd
                         }
-                    } else if (au.isIdr && csd != null) {
-                        submitBuffer(dec, csd, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
                     }
 
                     val frameFlags = if (au.isIdr) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0

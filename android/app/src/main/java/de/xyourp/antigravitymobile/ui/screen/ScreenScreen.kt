@@ -977,23 +977,7 @@ fun ScreenScreen(
                     }
                     // Compact stream quality preset toggle (no noisy live FPS counter)
                     OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
-                    Surface(
-                        onClick = { onSetCameraLookMode(!cameraLookMode) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (cameraLookMode) Color(0xDD0284C7) else Color(0xCC1E1E24),
-                        contentColor = Color.White,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                    ) {
-                        Text(
-                            text = if (cameraLookMode) "3D视角·开" else "3D视角",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        )
-                    }
-                    // One-tap Game Streaming Mode (Landscape Fullscreen + H.264 60fps + Genshin Keymap!)
+                    // Compact Game Mode trigger (Landscape Fullscreen + Genshin Keymap + 3D Camera Swipe!)
                     Surface(
                         onClick = {
                             preferLandscape = true
@@ -1005,13 +989,11 @@ fun ScreenScreen(
                         contentColor = Color.White,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Box(
+                            Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.SportsEsports, "游戏模式", modifier = Modifier.size(17.dp))
-                            Text("游戏键位", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false)
+                            Icon(Icons.Filled.SportsEsports, "游戏键位", modifier = Modifier.size(18.dp))
                         }
                     }
                     Surface(
@@ -1022,11 +1004,11 @@ fun ScreenScreen(
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Icon(Icons.Filled.Fullscreen, "全屏", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Fullscreen, "全屏", modifier = Modifier.size(17.dp))
                             Text("全屏", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
@@ -1082,24 +1064,6 @@ fun ScreenScreen(
                                 }
                             }
                             OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
-                            Surface(
-                                onClick = {
-                                    if (gameMode) onSetGameMode(false)
-                                    onSetCameraLookMode(!cameraLookMode)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (cameraLookMode && !gameMode) Color(0xFF0284C7) else Color.White.copy(alpha = 0.14f),
-                                contentColor = Color.White,
-                            ) {
-                                Text(
-                                    text = "3D视角",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                )
-                            }
                             IconButton(
                                 onClick = {
                                     val next = !gameMode

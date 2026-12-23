@@ -184,13 +184,13 @@ pub fn run_windows_hw_h264(
     let fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(15, 60);
     let bitrate_kbps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(1500, 20000);
     let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
-    // 0.5-second IDR interval (Sunshine/Moonlight style): instant join & <500ms recovery after any Wi-Fi jitter!
-    let gop = (fps / 2).max(15);
+    // 2-second IDR interval (Sunshine/Moonlight VBR): prevents 270KB IDR spikes every 0.5s from choking Wi-Fi!
+    let gop = (fps * 2).max(60);
 
     let dda_input = format!("ddagrab=output_idx={monitor_idx}:framerate={fps}:draw_mouse=1");
     let br_str = format!("{bitrate_kbps}k");
-    let maxrate_str = format!("{}k", (bitrate_kbps * 12) / 10);
-    let bufsize_str = format!("{}k", (bitrate_kbps / 3).max(1000));
+    let maxrate_str = format!("{}k", (bitrate_kbps * 125) / 100);
+    let bufsize_str = format!("{}k", (bitrate_kbps / 2).max(1500));
     let gop_str = gop.to_string();
 
     let mut cmd = Command::new(&hw.ffmpeg);
@@ -211,14 +211,15 @@ pub fn run_windows_hw_h264(
 
     match hw.encoder {
         "h264_nvenc" => {
-            // Sunshine / Moonlight exact NVIDIA ultra-low-latency zero-buffering H.264 High profile
+            // Sunshine / Moonlight smooth low-latency VBR: razor sharp 1080p60 without giant CBR IDR spikes!
             cmd.args([
                 "-c:v", "h264_nvenc",
                 "-profile:v", "high",
                 "-preset", "p2",
                 "-tune", "ull",
                 "-zerolatency", "1",
-                "-rc", "cbr",
+                "-rc", "vbr",
+                "-cq", "23",
                 "-rc-lookahead", "0",
                 "-delay", "0",
                 "-spatial-aq", "1",

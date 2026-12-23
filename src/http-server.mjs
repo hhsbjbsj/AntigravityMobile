@@ -3219,10 +3219,8 @@ wss.on('connection', (ws, req) => {
         ts: new Date().toISOString()
     }));
 
-    // Paint the latest desktop frame right away (helper streams on-change, so an
-    // idle desktop would otherwise show nothing until the next change).
-    const latestFrame = HelperBridge.getLatestFrame();
-    if (latestFrame) ws.send(latestFrame);
+    // Do not push unsolicited raw JPEG frames on socket connect — wait for explicit `watch_screen`
+    // so H.264 clients never receive a stale 350KB JPEG burst before video_config takes effect.
 
     // Handle messages from mobile
     ws.on('message', async (data) => {
@@ -3406,9 +3404,9 @@ HelperBridge.helperEvents.on('frame', (buf) => {
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
     const isH264 = buf.length > 1 && buf[0] === 0x48;
     const isH264Key = isH264 && buf[1] === 1;
-    // Tight real-time latency budget (Moonlight/scrcpy style): never allow >256KB-512KB
-    // TCP send queue buildup (which previously caused 1-2s of lag on Wi-Fi/Tailscale).
-    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 512 * 1024 : 256 * 1024);
+    // Real-time H.264 backpressure ceiling: MUST be larger than a single IDR keyframe (~80-250KB)
+    // so sending an IDR never immediately triggers false congestion dropping all following P-frames!
+    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 1536 * 1024 : 768 * 1024);
 
     for (const ws of clients) {
         if (ws.readyState !== WebSocket.OPEN) continue;
