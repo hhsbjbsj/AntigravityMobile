@@ -16,8 +16,8 @@ android {
         applicationId = "de.xyourp.antigravitymobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.9.8"
+        versionCode = 31
+        versionName = "1.9.9"
     }
 
     signingConfigs {

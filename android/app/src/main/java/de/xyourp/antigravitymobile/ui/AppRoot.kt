@@ -98,7 +98,7 @@ fun AppRoot(repo: AppRepository) {
                     repo.socket.appForeground = true
                     if (wasBackgrounded) {
                         wasBackgrounded = false
-                        repo.socket.reconnectNow()
+                        repo.onAppForegrounded()
                     }
                 }
                 else -> {}
@@ -136,7 +136,7 @@ fun AppRoot(repo: AppRepository) {
             discovering = settingsUi.discovering,
             onDiscover = { settingsVm.discoverLanHosts() },
             onPickHost = { settingsVm.connectFromDiscovered(it, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
-            onRetry = { repo.socket.reconnectNow() },
+            onRetry = { repo.reconnectNow() },
             onScanQr = launchQrScan,
             onPasteLink = { settingsVm.connectFromClipboard(ctx, onConnected = { showSettings = false }, onNeedsSettings = { showSettings = true }) },
             onOpenSettings = { showSettings = true },

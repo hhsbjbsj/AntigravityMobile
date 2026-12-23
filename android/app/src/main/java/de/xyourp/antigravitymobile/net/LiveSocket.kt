@@ -39,9 +39,11 @@ data class VideoPacket(val keyframe: Boolean, val data: ByteArray)
 class LiveSocket(private val scope: CoroutineScope) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // long-lived
-        .pingInterval(20, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .pingInterval(8, TimeUnit.SECONDS) // fast detection of half-open Tailscale/Wi-Fi drops
+        .retryOnConnectionFailure(true)
         .build()
 
     private val _events = MutableSharedFlow<SocketMessage>(extraBufferCapacity = 64)
@@ -82,7 +84,16 @@ class LiveSocket(private val scope: CoroutineScope) {
 
     private var webSocket: WebSocket? = null
     private var loopJob: Job? = null
+    private var netChangeJob: Job? = null
     private var current: ConnectionSettings? = null
+    @Volatile private var lastRxAtMs: Long = 0L
+
+    /**
+     * Optional failover callback invoked after consecutive connection failures so
+     * AppRepository can probe saved Tailscale/LAN routes or UDP discovery and
+     * transparently switch to whichever address is currently reachable.
+     */
+    @Volatile var onFailoverNeeded: (suspend (ConnectionSettings) -> Boolean)? = null
 
     init {
         scope.launch(Dispatchers.Default) {
@@ -105,11 +116,42 @@ class LiveSocket(private val scope: CoroutineScope) {
         loopJob = scope.launch { runWithBackoff(settings) }
     }
 
-    /** Forces an immediate reconnect attempt (used by the "Retry" action). */
+    /** Forces an immediate clean reconnect (evicts stale TCP sockets from old VPN/Wi-Fi routes). */
     fun reconnectNow() {
         val s = current ?: return
+        runCatching { client.connectionPool.evictAll() }
         stop()
         connect(s)
+    }
+
+    /**
+     * Called by Android's ConnectivityManager whenever Wi-Fi, 5G, or Tailscale VPN
+     * changes state. Debounces briefly (400ms) for the new route to settle, evicts
+     * zombie sockets bound to the previous interface, and reconnects immediately
+     * when [force] is true (e.g. active network lost / VPN toggled) or disconnected.
+     */
+    fun onNetworkChanged(force: Boolean = false) {
+        val s = current ?: return
+        if (!s.isConfigured) return
+        netChangeJob?.cancel()
+        netChangeJob = scope.launch {
+            delay(400)
+            runCatching { client.connectionPool.evictAll() }
+            if (force || !_connected.value) {
+                stop()
+                connect(s)
+            }
+        }
+    }
+
+    /** If app resumes and socket is disconnected or silent >15s, immediately heal it. */
+    fun ensureHealthy() {
+        val s = current ?: return
+        if (!s.isConfigured) return
+        val silentMs = android.os.SystemClock.uptimeMillis() - lastRxAtMs
+        if (!_connected.value || silentMs > 15_000L) {
+            reconnectNow()
+        }
     }
 
     fun stop() {
@@ -121,13 +163,25 @@ class LiveSocket(private val scope: CoroutineScope) {
     }
 
     private suspend fun runWithBackoff(settings: ConnectionSettings) {
-        var backoffMs = 1000L
+        var backoffMs = 500L
+        var consecutiveFailures = 0
         while (true) {
             val opened = openOnce(settings)
-            // openOnce suspends until the socket closes/fails.
-            if (opened) backoffMs = 1000L // reset after a successful session
-            backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+            if (opened) {
+                backoffMs = 500L
+                consecutiveFailures = 0
+            } else {
+                consecutiveFailures++
+                // After 2 failed attempts (and every 4 thereafter), try automatic
+                // LAN <-> Tailscale failover so turning Tailscale on/off never strands the app.
+                if (consecutiveFailures == 2 || (consecutiveFailures > 2 && consecutiveFailures % 4 == 0)) {
+                    val switched = runCatching { onFailoverNeeded?.invoke(settings) == true }.getOrDefault(false)
+                    if (switched) return // SettingsStore update will immediately trigger connect(newSettings)
+                }
+            }
+            // Fast cap at 4s (instead of 30s) so reconnecting feels instant once PC/Tailscale is back.
             delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(4_000L)
         }
     }
 
@@ -138,14 +192,17 @@ class LiveSocket(private val scope: CoroutineScope) {
         val listener = object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 everOpen = true
+                lastRxAtMs = android.os.SystemClock.uptimeMillis()
                 _connected.value = true
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
+                lastRxAtMs = android.os.SystemClock.uptimeMillis()
                 emit(text)
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                lastRxAtMs = android.os.SystemClock.uptimeMillis()
                 val b = bytes.toByteArray()
                 if (b.isEmpty()) return
                 // Cheap tag check happens regardless, but skip the actual decode

@@ -3165,11 +3165,35 @@ app.get('/api/status', async (req, res) => {
 });
 
 // ============================================================================
-// WebSocket
+// WebSocket (with server-side ping/pong zombie reaper + TCP keepalive + dual-endpoint discovery)
 // ============================================================================
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    try {
+        req?.socket?.setNoDelay?.(true);
+        req?.socket?.setKeepAlive?.(true, 10000);
+    } catch { /* ignore */ }
+
     clients.add(ws);
     console.log(`🔌 Client connected. Total: ${clients.size}`);
+
+    // Announce both LAN & Tailscale endpoints so mobile auto-learns both routes
+    // for instant seamless failover whenever Tailscale/Wi-Fi toggles!
+    try {
+        const net = detectNetworkAddresses();
+        ws.send(JSON.stringify({
+            event: 'host_endpoints',
+            data: {
+                hostname: os.hostname(),
+                port: HTTP_PORT,
+                lanIP: net.lanIP,
+                tailscaleIP: net.tailscaleIP,
+                allLanIPs: net.allLanIPs,
+            },
+            ts: new Date().toISOString()
+        }));
+    } catch { /* ignore */ }
 
     // Send history
     ws.send(JSON.stringify({
@@ -3253,7 +3277,28 @@ wss.on('connection', (ws) => {
         clients.delete(ws);
         console.log(`🔌 Client disconnected. Total: ${clients.size}`);
     });
+    ws.on('error', () => {
+        clients.delete(ws);
+        try { ws.terminate(); } catch { /* ignore */ }
+    });
 });
+
+// Reap half-open / zombie WebSocket clients (e.g. after Tailscale VPN toggle or Wi-Fi drop)
+// every 15s so dead sockets never linger or clog broadcasts on Windows/macOS.
+setInterval(() => {
+    for (const ws of clients) {
+        if (ws.isAlive === false) {
+            clients.delete(ws);
+            try { ws.terminate(); } catch { /* ignore */ }
+            continue;
+        }
+        ws.isAlive = false;
+        try { ws.ping(); } catch {
+            clients.delete(ws);
+            try { ws.terminate(); } catch { /* ignore */ }
+        }
+    }
+}, 15000).unref();
 
 // Broadcast binary frames from the Rust helper (whole-desktop capture) ONLY to
 // clients actively viewing the Screen tab, with strict WebSocket backpressure
@@ -3380,6 +3425,8 @@ async function startServer() {
         }
     }
 
+    httpServer.keepAliveTimeout = 10000;
+    httpServer.headersTimeout = 15000;
     httpServer.listen(HTTP_PORT, '0.0.0.0', async () => {
         const conn = buildConnectPayload('auto');
         const lanText = conn.lanIP || '未检测到（请检查 Wi-Fi/网线）';

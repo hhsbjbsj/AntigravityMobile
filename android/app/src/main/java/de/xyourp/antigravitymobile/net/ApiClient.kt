@@ -24,11 +24,17 @@ import java.util.concurrent.TimeUnit
 class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
+
+    /** Evict pooled keep-alive sockets (critical after Tailscale VPN or Wi-Fi/5G switches). */
+    fun resetConnections() {
+        runCatching { client.connectionPool.evictAll() }
+    }
 
     /** Separate client for file transfers — no overall call timeout so large
      *  files / zips aren't aborted mid-download. */
@@ -96,12 +102,12 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
         }
     }
 
-    /** Fast 4-second reachability check used when probing Tailscale + LAN candidates from a QR code. */
-    suspend fun pingFast(target: ConnectionSettings): StatusResponse = withContext(Dispatchers.IO) {
+    /** Fast reachability check used for QR probing & automatic LAN <-> Tailscale failover. */
+    suspend fun pingFast(target: ConnectionSettings, timeoutSec: Long = 3): StatusResponse = withContext(Dispatchers.IO) {
         val fast = client.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .callTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
         val req = Request.Builder().url(target.restUrl("/api/status")).get().build()
         fast.newCall(req).execute().use { resp ->
