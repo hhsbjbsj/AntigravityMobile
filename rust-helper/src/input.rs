@@ -121,7 +121,7 @@ mod mac_input {
         fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventCreate(source: *const c_void) -> *mut c_void;
-        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+        fn CGEventGetLocation(event: *mut c_void) -> CGPoint;
         fn CGEventPost(tap: u32, event: *mut c_void);
     }
 

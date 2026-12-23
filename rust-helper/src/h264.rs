@@ -50,7 +50,7 @@ impl H264 {
     }
 
     pub fn matches_params(&self, fps: u32, bitrate_bps: u32) -> bool {
-        self.fps == fps.clamp(10, 60) && self.bitrate_bps == bitrate_bps.clamp(800_000, 12_000_000)
+        self.fps == fps.clamp(10, 60) && self.bitrate_bps == bitrate_bps.clamp(1_500_000, 16_000_000)
     }
 
     /// Directly downscale BGRA(+stride) -> reusable I420 planes (zero intermediate RGB alloc)

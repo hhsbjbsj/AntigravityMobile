@@ -274,7 +274,8 @@ private class H264DecoderController(
                 runCatching {
                     // Queue SPS/PPS with explicit BUFFER_FLAG_CODEC_CONFIG whenever new or on IDR
                     val csd = au.csd
-                    if (csd != null && (lastCsd == null || !csd.contentEquals(lastCsd))) {
+                    val prevCsd = lastCsd
+                    if (csd != null && (prevCsd == null || !csd.contentEquals(prevCsd))) {
                         if (submitBuffer(dec, csd, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
                             lastCsd = csd
                         }
@@ -301,7 +302,7 @@ private class H264DecoderController(
 
             while (isActive) {
                 val dec = codec ?: break
-                runCatching {
+                try {
                     val outIdx = dec.dequeueOutputBuffer(info, 10_000L)
                     if (outIdx >= 0) {
                         dec.releaseOutputBuffer(outIdx, true)
@@ -314,7 +315,7 @@ private class H264DecoderController(
                             fpsWindowStart = now
                         }
                     }
-                }.onFailure {
+                } catch (_: Throwable) {
                     // Transient flush or surface teardown — loop exits cleanly if detached
                     if (!isActive || codec == null) break
                 }
