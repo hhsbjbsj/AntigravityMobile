@@ -152,6 +152,7 @@ fun ScreenScreen(
     var hudExpanded by remember { mutableStateOf(true) }
     var showFullscreenKeyboard by remember { mutableStateOf(false) }
     var editingKeymap by remember { mutableStateOf(false) }
+    var mapDragMode by remember { mutableStateOf(false) }
     var dismissElevationHint by remember { mutableStateOf(false) }
 
     BackHandler(enabled = isFullscreen || gameMode) {
@@ -851,6 +852,7 @@ fun ScreenScreen(
                 GameOverlay(
                     profile = gameProfile,
                     editing = editingKeymap,
+                    mapDragMode = mapDragMode,
                     onProfileChange = onGameProfileChange,
                     onFinishEditing = {
                         onGameProfileSave(gameProfile)
@@ -859,6 +861,10 @@ fun ScreenScreen(
                     onKeyHold = onKeyHold,
                     onRelMove = onRelMove,
                     onRelButton = onRelButton,
+                    onMouseAbsolute = { type, nx, ny, button ->
+                        onMouse(type, nx, ny, button, null, null)
+                    },
+                    onScroll = onScroll,
                     onTapNormalized = onTap,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1080,6 +1086,21 @@ fun ScreenScreen(
                                 )
                             }
                             if (gameMode) {
+                                Surface(
+                                    onClick = { mapDragMode = !mapDragMode },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (mapDragMode) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f),
+                                    contentColor = Color.White,
+                                ) {
+                                    Text(
+                                        text = if (mapDragMode) "拖地图·开" else "拖地图",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         if (editingKeymap) onGameProfileSave(gameProfile)

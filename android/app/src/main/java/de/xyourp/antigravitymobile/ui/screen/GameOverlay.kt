@@ -84,11 +84,14 @@ private fun parseAccent(hex: String): Color = runCatching {
 fun GameOverlay(
     profile: GameOverlayProfile,
     editing: Boolean,
+    mapDragMode: Boolean = false,
     onProfileChange: (GameOverlayProfile) -> Unit,
     onFinishEditing: () -> Unit,
     onKeyHold: (key: String, down: Boolean) -> Unit,
     onRelMove: (dx: Int, dy: Int) -> Unit,
     onRelButton: (button: String, down: Boolean) -> Unit,
+    onMouseAbsolute: (type: String, nx: Float, ny: Float, button: String) -> Unit = { _, _, _, _ -> },
+    onScroll: (deltaY: Float) -> Unit = {},
     onTapNormalized: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,9 +99,12 @@ fun GameOverlay(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val latestProfile by rememberUpdatedState(profile)
+    val latestMapDragMode by rememberUpdatedState(mapDragMode)
     val latestOnKeyHold by rememberUpdatedState(onKeyHold)
     val latestOnRelMove by rememberUpdatedState(onRelMove)
     val latestOnRelButton by rememberUpdatedState(onRelButton)
+    val latestOnMouseAbs by rememberUpdatedState(onMouseAbsolute)
+    val latestOnScroll by rememberUpdatedState(onScroll)
     val latestOnTap by rememberUpdatedState(onTapNormalized)
 
     // Visual pressed state per control id + joystick thumb offset (-1..1)
@@ -306,8 +312,13 @@ fun GameOverlay(
                         var camStartPos = Offset.Zero
                         var camStartMs = 0L
                         var camMoved = false
+                        var camDragActive = false // true when dragging map/UI with left button held!
                         var camCarryX = 0f
                         var camCarryY = 0f
+                        var scrollAccum = 0f
+
+                        fun normX(px: Float): Float = (px / widthPx).coerceIn(0f, 1f)
+                        fun normY(px: Float): Float = (px / heightPx).coerceIn(0f, 1f)
 
                         fun updateJoystick(pos: Offset) {
                             val d = pos - joyCenter
@@ -364,6 +375,26 @@ fun GameOverlay(
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
+                                // Two-finger vertical drag while in Map Drag Mode zooms the map in/out!
+                                val pressedChanges = event.changes.filter { it.pressed }
+                                if (latestMapDragMode && pressedChanges.size == 2 && joyPointer == null && btnPointers.isEmpty()) {
+                                    if (camDragActive) {
+                                        latestOnMouseAbs("mouseReleased", normX(camLastPos.x), normY(camLastPos.y), "left")
+                                        camDragActive = false
+                                    }
+                                    camPointer = null
+                                    val dy = pressedChanges.map { (it.position.y - it.previousPosition.y).toDouble() }.average().toFloat()
+                                    scrollAccum += dy
+                                    if (kotlin.math.abs(scrollAccum) >= 32f) {
+                                        latestOnScroll(-scrollAccum)
+                                        scrollAccum = 0f
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                } else {
+                                    scrollAccum = 0f
+                                }
+
                                 for (change in event.changes) {
                                     val pid = change.id
                                     val pos = change.position
@@ -397,6 +428,7 @@ fun GameOverlay(
                                             camStartPos = pos
                                             camStartMs = change.uptimeMillis
                                             camMoved = false
+                                            camDragActive = false
                                             camCarryX = 0f
                                             camCarryY = 0f
                                             change.consume()
@@ -414,19 +446,43 @@ fun GameOverlay(
                                         } else if (pid == camPointer) {
                                             val delta = pos - camLastPos
                                             camLastPos = pos
-                                            if (!camMoved && (pos - camStartPos).getDistance() > 2.5f) {
-                                                camMoved = true
-                                            }
-                                            if (camMoved && delta != Offset.Zero) {
-                                                val sens = latestProfile.cameraSensitivity * 2.4f
-                                                camCarryX += delta.x * sens
-                                                camCarryY += delta.y * sens
-                                                val sendX = camCarryX.toInt()
-                                                val sendY = camCarryY.toInt()
-                                                if (sendX != 0 || sendY != 0) {
-                                                    camCarryX -= sendX
-                                                    camCarryY -= sendY
-                                                    latestOnRelMove(sendX, sendY)
+                                            val distFromStart = (pos - camStartPos).getDistance()
+                                            if (latestMapDragMode) {
+                                                // Map / UI Drag Mode: 1-finger drag holds left mouse button directly at finger!
+                                                if (!camDragActive && distFromStart > 6f) {
+                                                    camDragActive = true
+                                                    camMoved = true
+                                                    latestOnMouseAbs("mousePressed", normX(camStartPos.x), normY(camStartPos.y), "left")
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                } else if (camDragActive && delta != Offset.Zero) {
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                }
+                                            } else {
+                                                // Normal 3D Camera Mode: quick slide rotates 3D camera;
+                                                // long-press (>260ms) then slide ALSO drags map/UI with left button held!
+                                                if (!camMoved && !camDragActive && distFromStart > 2.5f) {
+                                                    if (change.uptimeMillis - camStartMs >= 260L) {
+                                                        camDragActive = true
+                                                        camMoved = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        latestOnMouseAbs("mousePressed", normX(camStartPos.x), normY(camStartPos.y), "left")
+                                                        latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                    } else {
+                                                        camMoved = true
+                                                    }
+                                                } else if (camDragActive && delta != Offset.Zero) {
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                } else if (camMoved && delta != Offset.Zero) {
+                                                    val sens = latestProfile.cameraSensitivity * 2.4f
+                                                    camCarryX += delta.x * sens
+                                                    camCarryY += delta.y * sens
+                                                    val sendX = camCarryX.toInt()
+                                                    val sendY = camCarryY.toInt()
+                                                    if (sendX != 0 || sendY != 0) {
+                                                        camCarryX -= sendX
+                                                        camCarryY -= sendY
+                                                        latestOnRelMove(sendX, sendY)
+                                                    }
                                                 }
                                             }
                                             change.consume()
@@ -449,11 +505,11 @@ fun GameOverlay(
                                             }
                                             change.consume()
                                         } else if (pid == camPointer) {
-                                            if (!camMoved && (change.uptimeMillis - camStartMs) < 220L) {
-                                                latestOnTap(
-                                                    (camStartPos.x / widthPx).coerceIn(0f, 1f),
-                                                    (camStartPos.y / heightPx).coerceIn(0f, 1f),
-                                                )
+                                            if (camDragActive) {
+                                                latestOnMouseAbs("mouseReleased", normX(pos.x), normY(pos.y), "left")
+                                                camDragActive = false
+                                            } else if (!camMoved && (change.uptimeMillis - camStartMs) < 250L) {
+                                                latestOnTap(normX(camStartPos.x), normY(camStartPos.y))
                                             }
                                             camPointer = null
                                             change.consume()

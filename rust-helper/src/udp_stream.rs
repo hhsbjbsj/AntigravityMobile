@@ -102,7 +102,7 @@ pub fn spawn(mut frames_rx: broadcast::Receiver<Vec<u8>>) {
         .ok();
 
     // Sender task: forwards every H.264 frame directly over UDP to active phone viewers.
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
     tokio::spawn(async move {
         loop {
             match frames_rx.recv().await {
@@ -166,9 +166,14 @@ pub fn spawn(mut frames_rx: broadcast::Receiver<Vec<u8>>) {
                     for addr in &targets {
                         let _ = sock.send_to(&dgram[..total_len], addr);
                     }
-                    // Gentle burst pacing on large IDRs so consumer Wi-Fi routers never drop bursts.
-                    if frag_cnt > 12 && (idx + 1) % 8 == 0 {
-                        std::thread::sleep(Duration::from_micros(120));
+                    // True microsecond spin-pacing (~45us every 6 packets on large IDRs).
+                    // NEVER use std::thread::sleep(micros) on Windows — default timer tick is 15.6ms,
+                    // which previously stalled 60fps HD/Ultra IDRs for 62-125ms every second!
+                    if frag_cnt > 14 && (idx + 1) % 6 == 0 {
+                        let pace_until = Instant::now() + Duration::from_micros(45);
+                        while Instant::now() < pace_until {
+                            std::hint::spin_loop();
+                        }
                     }
                 }
             }
