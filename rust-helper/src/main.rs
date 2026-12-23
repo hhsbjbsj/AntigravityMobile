@@ -9,6 +9,7 @@ mod power;
 mod protocol;
 mod server;
 mod supervisor;
+mod udp_stream;
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -141,6 +142,9 @@ async fn main() {
             }
         });
     }
+
+    // Direct Rust -> Android UDP H.264 streamer (port 5002, zero TCP HoL blocking!).
+    udp_stream::spawn(hub.frames_tx.subscribe());
 
     // Serve the localhost WS until killed.
     if let Err(e) = server::run(addr, hub).await {

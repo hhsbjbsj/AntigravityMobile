@@ -192,9 +192,9 @@ pub fn run_windows_hw_h264(
     let fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(15, 60);
     let bitrate_kbps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(1500, 20000);
     let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
-    // 2-second IDR interval with strict VBV buffer (bitrate/10) caps EVERY single frame
-    // (including 3D game IDRs!) to ~45-80 KB instead of 480 KB-1.2 MB!
-    let gop = (fps * 2).max(60);
+    // 1-second IDR interval with strict VBV buffer (bitrate/10): ~46KB IDRs recover any Wi-Fi
+    // UDP packet loss in <=1s while staying 100% inside dedicated NVENC silicon!
+    let gop = fps.max(30);
 
     let dda_input = format!("ddagrab=output_idx={monitor_idx}:framerate={fps}:draw_mouse=1");
     let br_str = format!("{bitrate_kbps}k");

@@ -66,7 +66,7 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
-            version: Some("2.1.2".to_string()),
+            version: Some("2.2.0".to_string()),
             encoder: Some(encoder),
         }
     }

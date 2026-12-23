@@ -144,6 +144,15 @@ function Start-BridgeServices {
     Stop-BridgeServices
     Ensure-AntigravityRunning
 
+    if ($script:IsAdmin) {
+        try {
+            $ruleExists = netsh advfirewall firewall show rule name="AntigravityMobile UDP 5002" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                netsh advfirewall firewall add rule name="AntigravityMobile UDP 5002" dir=in action=allow protocol=UDP localport=5002 | Out-Null
+            }
+        } catch {}
+    }
+
     $helperExe = Join-Path $ProjectDir 'rust-helper\target\release\desktop-helper.exe'
     $stagedHelper = Join-Path $ProjectDir 'rust-helper\target\release\desktop-helper.new.exe'
     if (Test-Path $stagedHelper) {

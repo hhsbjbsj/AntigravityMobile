@@ -51,6 +51,7 @@ goto :after_priv
 
 :elevated_ok
 echo [权限] 已获得管理员权限，可完整操控包括米哈游启动器、任务管理器在内的所有窗口！
+netsh advfirewall firewall show rule name="AntigravityMobile UDP 5002" >nul 2>&1 || netsh advfirewall firewall add rule name="AntigravityMobile UDP 5002" dir=in action=allow protocol=UDP localport=5002 >nul 2>&1
 echo.
 
 :after_priv

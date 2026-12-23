@@ -74,6 +74,8 @@ class LiveSocket(private val scope: CoroutineScope) {
      */
     @Volatile var screenWatching: Boolean = false
     @Volatile var appForeground: Boolean = true
+    /** True while direct Rust -> Android UDP 5002 video stream is actively delivering H.264 frames. */
+    @Volatile var udpVideoActive: Boolean = false
 
     /**
      * Conflated latest-frame inbox for raw JPEG packets (offloads BitmapFactory
@@ -213,7 +215,7 @@ class LiveSocket(private val scope: CoroutineScope) {
                         jpegInbox.trySend(b)
                     }
                     0x48 -> { // 'H' H.264: [0x48, keyflag, ...annexb]
-                        if (b.size > 2) {
+                        if (!udpVideoActive && b.size > 2) {
                             _video.tryEmit(VideoPacket(b[1].toInt() == 1, b.copyOfRange(2, b.size)))
                         }
                     }
@@ -249,6 +251,14 @@ class LiveSocket(private val scope: CoroutineScope) {
     }
 
     fun deviceToken(): String = current?.deviceToken.orEmpty()
+
+    fun currentHost(): String = current?.host.orEmpty()
+
+    fun emitExternalVideo(pkt: VideoPacket) {
+        if (screenWatching && appForeground) {
+            _video.tryEmit(pkt)
+        }
+    }
 
     private fun emit(text: String) {
         runCatching {

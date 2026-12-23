@@ -3361,8 +3361,13 @@ wss.on('connection', (ws, req) => {
                         }
                     }
                 }
+            } else if (msg.action === 'udp_active') {
+                // Phone confirmed direct Rust -> Android UDP 5002 H.264 stream is flowing:
+                // stop sending H.264 over TCP WebSocket so WS stays 100% free for <2ms inputs!
+                ws._udpVideoActive = Boolean(msg.active);
             } else if (msg.action === 'unwatch_screen') {
                 ws._screenWatchUntil = 0;
+                ws._udpVideoActive = false;
             }
         } catch (e) {
             ws.send(JSON.stringify({ event: 'error', data: { message: e.message } }));
@@ -3412,6 +3417,8 @@ HelperBridge.helperEvents.on('frame', (buf) => {
         if (ws.readyState !== WebSocket.OPEN) continue;
         // Skip clients not currently viewing the Screen tab (prevents wasting bandwidth & blocking chat/input).
         if (!ws._screenWatchUntil || ws._screenWatchUntil < now) continue;
+        // Skip TCP WebSocket H.264 when direct UDP 5002 video transport is active for this phone!
+        if (isH264 && ws._udpVideoActive) continue;
         // For H.264, if a client missed a P-frame due to congestion, wait for the next IDR keyframe
         // so the hardware MediaCodec decoder never shows green artifacts!
         if (isH264 && ws._needsKeyframe && !isH264Key) continue;

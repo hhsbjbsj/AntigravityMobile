@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.ApiClient
 import de.xyourp.antigravitymobile.net.MonitorInfo
+import de.xyourp.antigravitymobile.net.UdpVideoReceiver
 import de.xyourp.antigravitymobile.net.VideoPacket
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
@@ -33,8 +34,16 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _currentFrame = MutableStateFlow<Bitmap?>(null)
     val currentFrame: StateFlow<Bitmap?> = _currentFrame.asStateFlow()
 
-    /** Hardware H.264 Annex-B video stream packets from desktop-helper. */
+    /** Hardware H.264 Annex-B video stream packets from desktop-helper (direct UDP 5002 or WS fallback). */
     val videoPackets: SharedFlow<VideoPacket> = repo.socket.video
+
+    private val udpReceiver = UdpVideoReceiver(
+        onVideoPacket = { pkt -> repo.socket.emitExternalVideo(pkt) },
+        onUdpStateChanged = { active ->
+            repo.socket.udpVideoActive = active
+            repo.socket.send("""{"action":"udp_active","active":$active}""")
+        },
+    )
 
     /** Active streaming preset (default: ultra-low-latency 60fps H.264 hardware decode!). */
     private val _streamPreset = MutableStateFlow(StreamQualityPreset.STREAM_60_FAST)
@@ -171,6 +180,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         _streamPreset.value = preset
         if (preset.codec != "h264") _liveFps.value = 0
         pushStreamConfig(preset)
+        updateWatching()
     }
 
     fun cycleStreamPreset() {
@@ -317,6 +327,18 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         val watching = _active.value && _auto.value
         repo.socket.screenWatching = watching
         repo.socket.send(if (watching) """{"action":"watch_screen"}""" else """{"action":"unwatch_screen"}""")
+        val wantUdp = watching && _streamPreset.value.codec == "h264"
+        if (wantUdp) {
+            val host = repo.socket.currentHost()
+            if (host.isNotBlank()) udpReceiver.start(host)
+        } else {
+            udpReceiver.stop()
+        }
+    }
+
+    override fun onCleared() {
+        udpReceiver.stop()
+        super.onCleared()
     }
 
     fun refreshNow() {
