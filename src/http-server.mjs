@@ -3220,19 +3220,29 @@ wss.on('connection', (ws) => {
                 const base64 = await CDP.captureScreenshot();
                 ws.send(JSON.stringify({ event: 'screenshot', data: { image: base64 } }));
             } else if (msg.action === 'watch_screen') {
-                // Prefer whole-desktop Rust helper when connected; otherwise seamlessly
-                // fall back to CDP screencast so the Screen tab works zero-config!
-                if (HelperBridge.isConnected()) {
-                    const latest = HelperBridge.getLatestFrame();
-                    if (latest && ws.readyState === WebSocket.OPEN) {
-                        ws.send(Buffer.concat([Buffer.from([0x4A]), latest]));
-                    }
-                } else {
-                    const b64 = await CDP.keepScreenAlive().catch(() => CDP.getCachedLiveFrame());
-                    if (b64 && ws.readyState === WebSocket.OPEN) {
-                        ws.send(Buffer.concat([Buffer.from([0x4A]), Buffer.from(b64, 'base64')]));
+                // Mark this WS client as actively watching the Screen tab (8s TTL refreshed by 2s heartbeat).
+                const now = Date.now();
+                ws._screenWatchUntil = now + 8000;
+                // Only send cached latestFrame on initial open or when live stream has been quiet >1.5s,
+                // and never queue if the socket already has buffered outbound bytes.
+                const quiet = !ws._lastFrameAt || (now - ws._lastFrameAt > 1500);
+                if (quiet && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 64 * 1024) {
+                    if (HelperBridge.isConnected()) {
+                        const latest = HelperBridge.getLatestFrame();
+                        if (latest) {
+                            ws._lastFrameAt = now;
+                            ws.send(Buffer.concat([Buffer.from([0x4A]), latest]));
+                        }
+                    } else {
+                        const b64 = await CDP.keepScreenAlive().catch(() => CDP.getCachedLiveFrame());
+                        if (b64 && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 64 * 1024) {
+                            ws._lastFrameAt = now;
+                            ws.send(Buffer.concat([Buffer.from([0x4A]), Buffer.from(b64, 'base64')]));
+                        }
                     }
                 }
+            } else if (msg.action === 'unwatch_screen') {
+                ws._screenWatchUntil = 0;
             }
         } catch (e) {
             ws.send(JSON.stringify({ event: 'error', data: { message: e.message } }));
@@ -3245,13 +3255,23 @@ wss.on('connection', (ws) => {
     });
 });
 
-// Broadcast binary frames from the Rust helper (whole-desktop capture) to the
-// connected phone WS clients.
+// Broadcast binary frames from the Rust helper (whole-desktop capture) ONLY to
+// clients actively viewing the Screen tab, with strict WebSocket backpressure
+// frame-dropping so slow Wi-Fi / 5G / Tailscale links NEVER pile up stale frames!
 HelperBridge.helperEvents.on('frame', (buf) => {
+    const now = Date.now();
+    const isJpeg = buf.length > 0 && buf[0] === 0x4A;
+    const isH264Key = buf.length > 1 && buf[0] === 0x48 && buf[1] === 1;
+    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 1024 * 1024 : 384 * 1024);
+
     for (const ws of clients) {
-        if (ws.readyState === WebSocket.OPEN) {
-            ws.send(buf);
-        }
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        // Skip clients not currently viewing the Screen tab (prevents wasting bandwidth & blocking chat/input).
+        if (!ws._screenWatchUntil || ws._screenWatchUntil < now) continue;
+        // Drop frame immediately if the previous frame is still draining on the wire (zero queue lag!).
+        if (ws.bufferedAmount > maxBuffered) continue;
+        ws._lastFrameAt = now;
+        ws.send(buf);
     }
 });
 HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {
@@ -3266,11 +3286,14 @@ HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {
 // Fallback: broadcast live CDP screencast frames (tagged 0x4A 'J') when desktop-helper is offline
 CDP.screenEvents.on('frame', (b64) => {
     if (HelperBridge.isConnected() || clients.size === 0) return;
+    const now = Date.now();
     const tagged = Buffer.concat([Buffer.from([0x4A]), Buffer.from(b64, 'base64')]);
     for (const ws of clients) {
-        if (ws.readyState === WebSocket.OPEN) {
-            ws.send(tagged);
-        }
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        if (!ws._screenWatchUntil || ws._screenWatchUntil < now) continue;
+        if (ws.bufferedAmount > 96 * 1024) continue;
+        ws._lastFrameAt = now;
+        ws.send(tagged);
     }
 });
 HelperBridge.start();

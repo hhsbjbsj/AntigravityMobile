@@ -161,11 +161,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         updateWatching()
     }
 
-    /** Tells the socket whether to bother decoding incoming frames at all —
-     * the bridge streams to every connected client regardless, so this is the
-     * only place frame decoding can be cheaply skipped. */
+    /** Tells both the local decoder and the PC bridge whether the Screen tab is active,
+     * so the bridge stops pushing screen frames the instant the user switches away. */
     private fun updateWatching() {
-        repo.socket.screenWatching = _active.value && _auto.value
+        val watching = _active.value && _auto.value
+        repo.socket.screenWatching = watching
+        repo.socket.send(if (watching) """{"action":"watch_screen"}""" else """{"action":"unwatch_screen"}""")
     }
 
     fun refreshNow() {

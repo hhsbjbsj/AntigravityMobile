@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import de.xyourp.antigravitymobile.data.ConnectionSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,9 +73,29 @@ class LiveSocket(private val scope: CoroutineScope) {
     @Volatile var screenWatching: Boolean = false
     @Volatile var appForeground: Boolean = true
 
+    /**
+     * Conflated latest-frame inbox for raw JPEG packets (offloads BitmapFactory
+     * decoding off OkHttp's single WS reader thread so slow decodes never stall
+     * socket reads or pile up stale frames).
+     */
+    private val jpegInbox = Channel<ByteArray>(Channel.CONFLATED)
+
     private var webSocket: WebSocket? = null
     private var loopJob: Job? = null
     private var current: ConnectionSettings? = null
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            for (raw in jpegInbox) {
+                if (!screenWatching || !appForeground) continue
+                val offset = if (raw.isNotEmpty() && (raw[0].toInt() and 0xFF) == 0x4A) 1 else 0
+                if (raw.size <= offset) continue
+                runCatching {
+                    BitmapFactory.decodeByteArray(raw, offset, raw.size - offset)
+                }.getOrNull()?.let { _frames.tryEmit(it) }
+            }
+        }
+    }
 
     fun connect(settings: ConnectionSettings) {
         if (settings == current && loopJob?.isActive == true) return
@@ -130,8 +152,8 @@ class LiveSocket(private val scope: CoroutineScope) {
                 // (the expensive part) unless someone is actually watching.
                 if (!screenWatching || !appForeground) return
                 when (b[0].toInt() and 0xFF) {
-                    0x4A -> { // 'J' tagged JPEG
-                        BitmapFactory.decodeByteArray(b, 1, b.size - 1)?.let { _frames.tryEmit(it) }
+                    0x4A -> { // 'J' tagged JPEG — hand off to conflated background decoder (never block WS reader)
+                        jpegInbox.trySend(b)
                     }
                     0x48 -> { // 'H' H.264: [0x48, keyflag, ...annexb]
                         if (b.size > 2) {
@@ -139,7 +161,7 @@ class LiveSocket(private val scope: CoroutineScope) {
                         }
                     }
                     else -> { // legacy untagged JPEG
-                        BitmapFactory.decodeByteArray(b, 0, b.size)?.let { _frames.tryEmit(it) }
+                        jpegInbox.trySend(b)
                     }
                 }
             }
