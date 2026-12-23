@@ -137,7 +137,7 @@ jobs:
 
   build-macos:
     name: Build macOS Portable Bundle
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout Code
@@ -153,22 +153,32 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-helper
+          prefix-key: "v2-macos-15-intel"
 
-      - name: Build macOS desktop-helper (Apple Silicon + Universal when possible)
+      - name: Build macOS desktop-helper (Universal arm64 + x86_64)
         working-directory: rust-helper
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin || true
-          cargo build --release --target aarch64-apple-darwin
           mkdir -p target/release
-          if cargo build --release --target x86_64-apple-darwin; then
+          ARM_OK=0
+          X86_OK=0
+          if cargo build --release --target aarch64-apple-darwin; then ARM_OK=1; fi
+          if cargo build --release --target x86_64-apple-darwin; then X86_OK=1; fi
+          if [ "$ARM_OK" -eq 1 ] && [ "$X86_OK" -eq 1 ]; then
             lipo -create \
               target/aarch64-apple-darwin/release/desktop-helper \
               target/x86_64-apple-darwin/release/desktop-helper \
               -output target/release/desktop-helper
             echo "Built macOS Universal binary (arm64 + x86_64)"
-          else
+          elif [ "$ARM_OK" -eq 1 ]; then
             cp target/aarch64-apple-darwin/release/desktop-helper target/release/desktop-helper
             echo "Built macOS arm64 binary"
+          elif [ "$X86_OK" -eq 1 ]; then
+            cp target/x86_64-apple-darwin/release/desktop-helper target/release/desktop-helper
+            echo "Built macOS x86_64 binary"
+          else
+            echo "Both macOS targets failed" >&2
+            exit 1
           fi
           chmod +x target/release/desktop-helper
           file target/release/desktop-helper
