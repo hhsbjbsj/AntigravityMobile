@@ -2534,12 +2534,16 @@ app.post('/api/screen/keep-awake', (req, res) => {
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-// Switch the screen video codec: { codec: "h264" | "jpeg" }. The helper toggles
-// its capture encoder; the phone demuxes tagged frames either way.
+// Switch the screen video codec & stream tuning: { codec: "h264" | "jpeg", fps?, bitrateKbps?, maxW? }.
 app.post('/api/screen/codec', Pairing.requirePaired, (req, res) => {
     try {
         const codec = req.body?.codec === 'h264' ? 'h264' : 'jpeg';
-        const ok = HelperBridge.sendInput({ type: 'video', codec });
+        const ok = HelperBridge.setVideoConfig({
+            codec,
+            fps: req.body?.fps,
+            bitrateKbps: req.body?.bitrateKbps ?? req.body?.bitrate_kbps,
+            maxW: req.body?.maxW ?? req.body?.max_w,
+        });
         if (!ok) return res.status(503).json({ success: false, error: 'helper not connected' });
         res.json({ success: true, codec });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
@@ -3250,6 +3254,56 @@ wss.on('connection', (ws, req) => {
                 } else {
                     CDP.dispatchMouse(type, nx, ny, button || 'none').catch(() => {});
                 }
+            } else if (msg.action === 'rel_move') {
+                // Ultra-low-latency relative mouse delta for 3D games (Genshin Impact / FPS camera)
+                if (!Pairing.isAuthorized(msg.token)) return;
+                const dx = Math.round(Number(msg.dx) || 0);
+                const dy = Math.round(Number(msg.dy) || 0);
+                if ((dx !== 0 || dy !== 0) && HelperBridge.isConnected()) {
+                    HelperBridge.sendInput({ type: 'relMove', dx, dy });
+                }
+            } else if (msg.action === 'rel_button') {
+                // Press/release mouse button without warping locked 3D game cursor
+                if (!Pairing.isAuthorized(msg.token)) return;
+                const button = String(msg.button || 'left');
+                const down = Boolean(msg.down);
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.sendInput({ type: 'relButton', button, down });
+                }
+            } else if (msg.action === 'key') {
+                // Raw press/release keyboard key over WS (<3ms latency, supports simultaneous holds for WASD/E/Q/Shift)
+                if (!Pairing.isAuthorized(msg.token)) return;
+                const key = String(msg.key || '');
+                if (!key) return;
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.sendInput({
+                        type: 'key',
+                        key,
+                        down: Boolean(msg.down),
+                        ctrl: Boolean(msg.ctrl),
+                        alt: Boolean(msg.alt),
+                        shift: Boolean(msg.shift),
+                        meta: Boolean(msg.meta),
+                    });
+                }
+            } else if (msg.action === 'video_config') {
+                // Live switch between H.264 60fps game streaming and JPEG desktop mode
+                const codec = msg.codec === 'h264' ? 'h264' : 'jpeg';
+                ws._videoCodec = codec;
+                ws._needsKeyframe = codec === 'h264';
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.setVideoConfig({
+                        codec,
+                        fps: msg.fps,
+                        bitrateKbps: msg.bitrateKbps,
+                        maxW: msg.maxW,
+                    });
+                }
+            } else if (msg.action === 'request_keyframe') {
+                ws._needsKeyframe = true;
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.requestKeyframe();
+                }
             } else if (msg.action === 'screenshot') {
                 // Request screenshot
                 const base64 = await CDP.captureScreenshot();
@@ -3257,16 +3311,32 @@ wss.on('connection', (ws, req) => {
             } else if (msg.action === 'watch_screen') {
                 // Mark this WS client as actively watching the Screen tab (8s TTL refreshed by 2s heartbeat).
                 const now = Date.now();
+                const wasWatching = Boolean(ws._screenWatchUntil && ws._screenWatchUntil >= now);
                 ws._screenWatchUntil = now + 8000;
+                if (!wasWatching && ws._videoCodec === 'h264' && HelperBridge.isConnected()) {
+                    ws._needsKeyframe = true;
+                    HelperBridge.requestKeyframe();
+                }
                 // Only send cached latestFrame on initial open or when live stream has been quiet >1.5s,
                 // and never queue if the socket already has buffered outbound bytes.
                 const quiet = !ws._lastFrameAt || (now - ws._lastFrameAt > 1500);
                 if (quiet && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 64 * 1024) {
                     if (HelperBridge.isConnected()) {
-                        const latest = HelperBridge.getLatestFrame();
-                        if (latest) {
-                            ws._lastFrameAt = now;
-                            ws.send(Buffer.concat([Buffer.from([0x4A]), latest]));
+                        if (ws._videoCodec === 'h264') {
+                            const key = HelperBridge.getLatestH264Key();
+                            if (key) {
+                                ws._lastFrameAt = now;
+                                ws._needsKeyframe = false;
+                                ws.send(key);
+                            } else {
+                                HelperBridge.requestKeyframe();
+                            }
+                        } else {
+                            const latest = HelperBridge.getLatestFrame();
+                            if (latest) {
+                                ws._lastFrameAt = now;
+                                ws.send(Buffer.concat([Buffer.from([0x4A]), latest]));
+                            }
                         }
                     } else {
                         const b64 = await CDP.keepScreenAlive().catch(() => CDP.getCachedLiveFrame());
@@ -3317,15 +3387,25 @@ setInterval(() => {
 HelperBridge.helperEvents.on('frame', (buf) => {
     const now = Date.now();
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
-    const isH264Key = buf.length > 1 && buf[0] === 0x48 && buf[1] === 1;
+    const isH264 = buf.length > 1 && buf[0] === 0x48;
+    const isH264Key = isH264 && buf[1] === 1;
     const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 1024 * 1024 : 384 * 1024);
 
     for (const ws of clients) {
         if (ws.readyState !== WebSocket.OPEN) continue;
         // Skip clients not currently viewing the Screen tab (prevents wasting bandwidth & blocking chat/input).
         if (!ws._screenWatchUntil || ws._screenWatchUntil < now) continue;
-        // Drop frame immediately if the previous frame is still draining on the wire (zero queue lag!).
-        if (ws.bufferedAmount > maxBuffered) continue;
+        // For H.264, if a client missed a P-frame due to congestion, wait for the next IDR keyframe
+        // so the hardware MediaCodec decoder never shows green artifacts!
+        if (isH264 && ws._needsKeyframe && !isH264Key) continue;
+        if (ws.bufferedAmount > maxBuffered) {
+            if (isH264) {
+                ws._needsKeyframe = true;
+                HelperBridge.requestKeyframe();
+            }
+            continue;
+        }
+        if (isH264Key) ws._needsKeyframe = false;
         ws._lastFrameAt = now;
         ws.send(buf);
     }

@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
+import de.xyourp.antigravitymobile.net.ApiClient
 import de.xyourp.antigravitymobile.net.MonitorInfo
+import de.xyourp.antigravitymobile.net.VideoPacket
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.Channel
@@ -29,6 +32,22 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     private val _currentFrame = MutableStateFlow<Bitmap?>(null)
     val currentFrame: StateFlow<Bitmap?> = _currentFrame.asStateFlow()
+
+    /** Hardware H.264 Annex-B video stream packets from desktop-helper. */
+    val videoPackets: SharedFlow<VideoPacket> = repo.socket.video
+
+    /** Active streaming preset (default: ultra-low-latency 60fps H.264 hardware decode!). */
+    private val _streamPreset = MutableStateFlow(StreamQualityPreset.STREAM_60_FAST)
+    val streamPreset: StateFlow<StreamQualityPreset> = _streamPreset.asStateFlow()
+
+    private val _liveFps = MutableStateFlow(0)
+    val liveFps: StateFlow<Int> = _liveFps.asStateFlow()
+
+    private val _gameMode = MutableStateFlow(false)
+    val gameMode: StateFlow<Boolean> = _gameMode.asStateFlow()
+
+    private val _gameProfile = MutableStateFlow(genshinPreset())
+    val gameProfile: StateFlow<GameOverlayProfile> = _gameProfile.asStateFlow()
 
     private val _auto = MutableStateFlow(true)
     val autoRefresh: StateFlow<Boolean> = _auto.asStateFlow()
@@ -93,6 +112,15 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }.launchIn(viewModelScope)
 
         viewModelScope.launch {
+            repo.gameOverlayJson.collect { raw ->
+                if (!raw.isNullOrBlank()) {
+                    runCatching { ApiClient.json.decodeFromString<GameOverlayProfile>(raw) }
+                        .onSuccess { if (it.items.isNotEmpty()) _gameProfile.value = it }
+                }
+            }
+        }
+
+        viewModelScope.launch {
             while (true) {
                 if (_active.value && _auto.value) {
                     repo.socket.send("""{"action":"watch_screen"}""")
@@ -106,12 +134,102 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         _active.value = b
         updateWatching()
         if (b) {
+            pushStreamConfig(_streamPreset.value)
             loadMonitors()
             viewModelScope.launch {
                 delay(1500)
                 if (_active.value && _monitors.value.size <= 1) loadMonitors()
             }
+        } else {
+            _liveFps.value = 0
         }
+    }
+
+    fun setStreamPreset(preset: StreamQualityPreset) {
+        _streamPreset.value = preset
+        if (preset.codec != "h264") _liveFps.value = 0
+        pushStreamConfig(preset)
+    }
+
+    fun cycleStreamPreset() {
+        val all = StreamQualityPreset.entries
+        val next = all[(all.indexOf(_streamPreset.value) + 1) % all.size]
+        setStreamPreset(next)
+    }
+
+    fun setGameMode(enabled: Boolean) {
+        _gameMode.value = enabled
+        // Entering Game Mode automatically switches to 60fps H.264 ultra-low-latency streaming!
+        if (enabled && _streamPreset.value.codec != "h264") {
+            setStreamPreset(StreamQualityPreset.STREAM_60_FAST)
+        }
+    }
+
+    fun updateGameProfile(profile: GameOverlayProfile) {
+        _gameProfile.value = profile
+    }
+
+    fun persistGameProfile(profile: GameOverlayProfile) {
+        _gameProfile.value = profile
+        viewModelScope.launch {
+            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(profile)) }
+        }
+    }
+
+    fun updateLiveFps(fps: Int) {
+        _liveFps.value = fps
+    }
+
+    fun requestKeyframe() {
+        repo.socket.send("""{"action":"request_keyframe"}""")
+    }
+
+    private fun pushStreamConfig(preset: StreamQualityPreset) {
+        val payload = buildJsonObject {
+            put("action", "video_config")
+            put("codec", preset.codec)
+            put("fps", preset.fps)
+            put("bitrateKbps", preset.bitrateKbps)
+            put("maxW", preset.maxW)
+        }.toString()
+        repo.socket.send(payload)
+    }
+
+    /** Ultra-low-latency WS press/release keyboard hold for game controls (WASD/E/Q/Space/1-4). */
+    fun keyHold(key: String, down: Boolean) {
+        val token = repo.socket.deviceToken()
+        val payload = buildJsonObject {
+            put("action", "key")
+            put("key", key)
+            put("down", down)
+            if (token.isNotBlank()) put("token", token)
+        }.toString()
+        repo.socket.send(payload)
+    }
+
+    /** Ultra-low-latency WS relative mouse delta for 3D camera rotation (Genshin / FPS). */
+    fun relMove(dx: Int, dy: Int) {
+        if (dx == 0 && dy == 0) return
+        val token = repo.socket.deviceToken()
+        val payload = buildJsonObject {
+            put("action", "rel_move")
+            put("dx", dx)
+            put("dy", dy)
+            if (token.isNotBlank()) put("token", token)
+        }.toString()
+        repo.socket.send(payload)
+    }
+
+    /** Ultra-low-latency WS mouse button press/release without warping 3D game cursor. */
+    fun relButton(button: String, down: Boolean) {
+        val token = repo.socket.deviceToken()
+        val payload = buildJsonObject {
+            put("action", "rel_button")
+            put("button", button)
+            put("down", down)
+            if (token.isNotBlank()) put("token", token)
+        }.toString()
+        repo.socket.send(payload)
     }
 
     fun loadMonitors() {

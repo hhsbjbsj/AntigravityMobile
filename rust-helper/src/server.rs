@@ -5,7 +5,7 @@
 //!   Node   -> Helper: TEXT  = JSON `InputCommand`s (input / codec / monitor)
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use futures_util::{SinkExt, StreamExt};
@@ -22,6 +22,10 @@ pub struct Hub {
     pub events_tx: broadcast::Sender<HelperEvent>,
     pub input_tx: broadcast::Sender<InputCommand>,
     pub h264: Arc<AtomicBool>,
+    pub target_fps: Arc<AtomicU32>,
+    pub target_bitrate_kbps: Arc<AtomicU32>,
+    pub target_max_w: Arc<AtomicU32>,
+    pub force_keyframe: Arc<AtomicBool>,
     pub monitors: Arc<RwLock<Vec<MonitorInfo>>>,
     pub active_monitor: Arc<AtomicUsize>,
 }
@@ -30,12 +34,16 @@ impl Hub {
     pub fn new() -> Self {
         let (frames_tx, _) = broadcast::channel(8);
         let (events_tx, _) = broadcast::channel(16);
-        let (input_tx, _) = broadcast::channel(256);
+        let (input_tx, _) = broadcast::channel(512);
         Self {
             frames_tx,
             events_tx,
             input_tx,
             h264: Arc::new(AtomicBool::new(false)),
+            target_fps: Arc::new(AtomicU32::new(20)),
+            target_bitrate_kbps: Arc::new(AtomicU32::new(5000)),
+            target_max_w: Arc::new(AtomicU32::new(1440)),
+            force_keyframe: Arc::new(AtomicBool::new(false)),
             monitors: Arc::new(RwLock::new(Vec::new())),
             active_monitor: Arc::new(AtomicUsize::new(0)),
         }
@@ -63,6 +71,8 @@ pub async fn run(addr: SocketAddr, hub: Hub) -> std::io::Result<()> {
     log::info!("helper WS listening on ws://{addr}");
     loop {
         let (stream, peer) = listener.accept().await?;
+        // Disable Nagle's algorithm so video frames & game inputs never stall 40-200ms on localhost TCP!
+        let _ = stream.set_nodelay(true);
         let hub = hub.clone();
         tokio::spawn(async move {
             if let Err(e) = serve_client(stream, hub).await {
@@ -115,9 +125,24 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
             msg = source.next() => match msg {
                 Some(Ok(Message::Text(txt))) => {
                     match serde_json::from_str::<InputCommand>(&txt) {
-                        Ok(InputCommand::Video { codec }) => {
-                            hub.h264.store(codec == "h264", Ordering::Relaxed);
-                            log::info!("video codec set to {codec}");
+                        Ok(InputCommand::Video { codec, fps, bitrate_kbps, max_w }) => {
+                            let use_h264 = codec == "h264";
+                            hub.h264.store(use_h264, Ordering::Relaxed);
+                            let default_fps = if use_h264 { 60 } else { 20 };
+                            let eff_fps = fps.unwrap_or(default_fps).clamp(10, 60);
+                            hub.target_fps.store(eff_fps, Ordering::Relaxed);
+                            if let Some(br) = bitrate_kbps {
+                                hub.target_bitrate_kbps.store(br.clamp(800, 12000), Ordering::Relaxed);
+                            }
+                            let eff_w = max_w.unwrap_or(if use_h264 { 1280 } else { 1440 }).clamp(640, 2560);
+                            hub.target_max_w.store(eff_w, Ordering::Relaxed);
+                            if use_h264 {
+                                hub.force_keyframe.store(true, Ordering::Relaxed);
+                            }
+                            log::info!("video stream set: codec={codec} fps={eff_fps} max_w={eff_w} bitrate={}kbps", hub.target_bitrate_kbps.load(Ordering::Relaxed));
+                        }
+                        Ok(InputCommand::Keyframe {}) => {
+                            hub.force_keyframe.store(true, Ordering::Relaxed);
                         }
                         Ok(InputCommand::Monitor { index }) => {
                             let count = hub.monitors.read().map(|g| g.len()).unwrap_or(0);

@@ -78,6 +78,8 @@ mod mac_input {
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_SCROLL_EVENT_UNIT_LINE: u32 = 1;
     const K_CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+    const K_CG_MOUSE_EVENT_DELTA_X: u32 = 4;
+    const K_CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
 
     const K_CG_EVENT_FLAG_MASK_SHIFT: u64 = 0x0002_0000;
     const K_CG_EVENT_FLAG_MASK_CONTROL: u64 = 0x0004_0000;
@@ -118,6 +120,8 @@ mod mac_input {
         );
         fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventCreate(source: *const c_void) -> *mut c_void;
+        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
         fn CGEventPost(tap: u32, event: *mut c_void);
     }
 
@@ -304,7 +308,58 @@ mod mac_input {
                         self.post_unicode_key(chunk, 0);
                     }
                 }
-                InputCommand::Video { .. } | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
+                InputCommand::RelMove { dx, dy } => {
+                    unsafe {
+                        let cur_ev = CGEventCreate(std::ptr::null());
+                        let pt = if !cur_ev.is_null() {
+                            let p = CGEventGetLocation(cur_ev);
+                            CFRelease(cur_ev as *const c_void);
+                            CGPoint { x: p.x + *dx as f64, y: p.y + *dy as f64 }
+                        } else {
+                            CGPoint { x: *dx as f64, y: *dy as f64 }
+                        };
+                        let (ev_type, btn) = match self.held_button {
+                            Some(K_CG_MOUSE_BUTTON_LEFT) => (K_CG_EVENT_LEFT_MOUSE_DRAGGED, K_CG_MOUSE_BUTTON_LEFT),
+                            Some(K_CG_MOUSE_BUTTON_RIGHT) => (K_CG_EVENT_RIGHT_MOUSE_DRAGGED, K_CG_MOUSE_BUTTON_RIGHT),
+                            Some(b) => (K_CG_EVENT_OTHER_MOUSE_DRAGGED, b),
+                            None => (K_CG_EVENT_MOUSE_MOVED, K_CG_MOUSE_BUTTON_LEFT),
+                        };
+                        let ev = CGEventCreateMouseEvent(std::ptr::null(), ev_type, pt, btn);
+                        if !ev.is_null() {
+                            CGEventSetIntegerValueField(ev, K_CG_MOUSE_EVENT_DELTA_X, *dx as i64);
+                            CGEventSetIntegerValueField(ev, K_CG_MOUSE_EVENT_DELTA_Y, *dy as i64);
+                            CGEventPost(K_CG_HID_EVENT_TAP, ev);
+                            CFRelease(ev as *const c_void);
+                        }
+                    }
+                }
+                InputCommand::RelButton { button, down } => {
+                    unsafe {
+                        let cur_ev = CGEventCreate(std::ptr::null());
+                        let pt = if !cur_ev.is_null() {
+                            let p = CGEventGetLocation(cur_ev);
+                            CFRelease(cur_ev as *const c_void);
+                            p
+                        } else {
+                            CGPoint { x: 0.0, y: 0.0 }
+                        };
+                        let (ev_type, btn) = match (button.as_str(), *down) {
+                            ("right", true) => (K_CG_EVENT_RIGHT_MOUSE_DOWN, K_CG_MOUSE_BUTTON_RIGHT),
+                            ("right", false) => (K_CG_EVENT_RIGHT_MOUSE_UP, K_CG_MOUSE_BUTTON_RIGHT),
+                            ("middle", true) => (K_CG_EVENT_OTHER_MOUSE_DOWN, K_CG_MOUSE_BUTTON_CENTER),
+                            ("middle", false) => (K_CG_EVENT_OTHER_MOUSE_UP, K_CG_MOUSE_BUTTON_CENTER),
+                            (_, true) => (K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_MOUSE_BUTTON_LEFT),
+                            (_, false) => (K_CG_EVENT_LEFT_MOUSE_UP, K_CG_MOUSE_BUTTON_LEFT),
+                        };
+                        if *down { self.held_button = Some(btn); } else { self.held_button = None; }
+                        let ev = CGEventCreateMouseEvent(std::ptr::null(), ev_type, pt, btn);
+                        if !ev.is_null() {
+                            CGEventPost(K_CG_HID_EVENT_TAP, ev);
+                            CFRelease(ev as *const c_void);
+                        }
+                    }
+                }
+                InputCommand::Video { .. } | InputCommand::Keyframe {} | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
             }
         }
 
@@ -579,6 +634,147 @@ mod win_mouse {
         }
     }
 
+    pub fn move_relative(dx: i32, dy: i32) {
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouse_data: 0,
+                dw_flags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dw_extra_info: 0,
+            },
+        };
+        unsafe {
+            SendInput(1, &input, size_of::<INPUT>() as i32);
+        }
+    }
+
+    pub fn button_relative(button: &str, down: bool) {
+        let btn_flag = match (button, down) {
+            ("right", true) => MOUSEEVENTF_RIGHTDOWN,
+            ("right", false) => MOUSEEVENTF_RIGHTUP,
+            ("middle", true) => MOUSEEVENTF_MIDDLEDOWN,
+            ("middle", false) => MOUSEEVENTF_MIDDLEUP,
+            (_, true) => MOUSEEVENTF_LEFTDOWN,
+            (_, false) => MOUSEEVENTF_LEFTUP,
+        };
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouse_data: 0,
+                dw_flags: btn_flag,
+                time: 0,
+                dw_extra_info: 0,
+            },
+        };
+        unsafe {
+            SendInput(1, &input, size_of::<INPUT>() as i32);
+        }
+    }
+
+    /// Pure Win32 hardware-scancode keyboard injection (`KEYEVENTF_SCANCODE`) so DirectInput /
+    /// Unity / Unreal games (e.g. Genshin Impact) accept WASD, E/Q, Shift, Space, 1-4 natively!
+    pub fn send_key_scancode(name: &str, down: bool) -> bool {
+        const INPUT_KEYBOARD: u32 = 1;
+        const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+        const KEYEVENTF_KEYUP: u32 = 0x0002;
+        const KEYEVENTF_SCANCODE: u32 = 0x0008;
+        const MAPVK_VK_TO_VSC: u32 = 0;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KEYBDINPUT {
+            w_vk: u16,
+            w_scan: u16,
+            dw_flags: u32,
+            time: u32,
+            dw_extra_info: usize,
+            _pad: [u8; 8], // matches union size of MOUSEINPUT (24 bytes payload on x64 -> 40 bytes total)
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KBD_INPUT {
+            r#type: u32,
+            ki: KEYBDINPUT,
+        }
+
+        #[cfg(target_pointer_width = "64")]
+        const _: () = assert!(size_of::<KBD_INPUT>() == 40);
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
+        }
+
+        let (vk, extended): (u16, bool) = match name {
+            "Enter" | "Return" => (0x0D, false),
+            "Backspace" => (0x08, false),
+            "Tab" => (0x09, false),
+            "Escape" | "Esc" => (0x1B, false),
+            "Space" | " " => (0x20, false),
+            "Shift" | "LShift" => (0xA0, false),
+            "Control" | "Ctrl" | "LCtrl" => (0xA2, false),
+            "Alt" | "LAlt" => (0xA4, false),
+            "Meta" | "Win" | "Super" => (0x5B, true),
+            "Delete" | "Del" => (0x2E, true),
+            "Home" => (0x24, true),
+            "End" => (0x23, true),
+            "PageUp" => (0x21, true),
+            "PageDown" => (0x22, true),
+            "ArrowUp" | "Up" => (0x26, true),
+            "ArrowDown" | "Down" => (0x28, true),
+            "ArrowLeft" | "Left" => (0x25, true),
+            "ArrowRight" | "Right" => (0x27, true),
+            "F1" => (0x70, false), "F2" => (0x71, false), "F3" => (0x72, false), "F4" => (0x73, false),
+            "F5" => (0x74, false), "F6" => (0x75, false), "F7" => (0x76, false), "F8" => (0x77, false),
+            "F9" => (0x78, false), "F10" => (0x79, false), "F11" => (0x7A, false), "F12" => (0x7B, false),
+            s if s.len() == 1 => {
+                let ch = s.as_bytes()[0].to_ascii_uppercase();
+                match ch {
+                    b'A'..=b'Z' | b'0'..=b'9' => (ch as u16, false),
+                    b'`' | b'~' => (0xC0, false),
+                    b'-' => (0xBD, false),
+                    b'=' => (0xBB, false),
+                    b'[' => (0xDB, false),
+                    b']' => (0xDD, false),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+
+        unsafe {
+            let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+            let mut flags = if scan != 0 { KEYEVENTF_SCANCODE } else { 0 };
+            if extended {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            if !down {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            let input = KBD_INPUT {
+                r#type: INPUT_KEYBOARD,
+                ki: KEYBDINPUT {
+                    w_vk: vk,
+                    w_scan: scan,
+                    dw_flags: flags,
+                    time: 0,
+                    dw_extra_info: 0,
+                    _pad: [0; 8],
+                },
+            };
+            SendInput(1, &input as *const KBD_INPUT as *const INPUT, size_of::<KBD_INPUT>() as i32) == 1
+        }
+    }
+
     pub fn wheel_scroll(vertical_lines: i32, horizontal_lines: i32) {
         unsafe {
             if vertical_lines != 0 {
@@ -779,7 +975,62 @@ fn dispatch(
                 }
             }
         }
+        InputCommand::RelMove { dx, dy } => {
+            #[cfg(windows)]
+            {
+                let _ = enigo;
+                win_mouse::move_relative(*dx, *dy);
+            }
+            #[cfg(not(windows))]
+            {
+                enigo.move_mouse(*dx, *dy, enigo::Coordinate::Rel).map_err(|e| e.to_string())?;
+            }
+        }
+        InputCommand::RelButton { button, down } => {
+            #[cfg(windows)]
+            {
+                let _ = enigo;
+                win_mouse::button_relative(button.as_str(), *down);
+            }
+            #[cfg(not(windows))]
+            {
+                let b = match button.as_str() {
+                    "right" => Button::Right,
+                    "middle" => Button::Middle,
+                    _ => Button::Left,
+                };
+                let dir = if *down { Direction::Press } else { Direction::Release };
+                enigo.button(b, dir).map_err(|e| e.to_string())?;
+            }
+        }
         InputCommand::Key { key, down, ctrl, alt, shift, meta } => {
+            #[cfg(windows)]
+            {
+                // Prefer hardware-scancode SendInput on Windows so DirectInput / Unity games
+                // (Genshin Impact, FPS, etc.) receive real keyboard scan codes!
+                let mods_active = *ctrl || *alt || *shift || *meta;
+                if !mods_active && win_mouse::send_key_scancode(key, *down) {
+                    return Ok(());
+                }
+                if *down {
+                    if *ctrl { win_mouse::send_key_scancode("Ctrl", true); }
+                    if *alt { win_mouse::send_key_scancode("Alt", true); }
+                    if *shift { win_mouse::send_key_scancode("Shift", true); }
+                    if *meta { win_mouse::send_key_scancode("Win", true); }
+                    if win_mouse::send_key_scancode(key, true) {
+                        return Ok(());
+                    }
+                } else {
+                    let ok = win_mouse::send_key_scancode(key, false);
+                    if *meta { win_mouse::send_key_scancode("Win", false); }
+                    if *shift { win_mouse::send_key_scancode("Shift", false); }
+                    if *alt { win_mouse::send_key_scancode("Alt", false); }
+                    if *ctrl { win_mouse::send_key_scancode("Ctrl", false); }
+                    if ok {
+                        return Ok(());
+                    }
+                }
+            }
             let k = map_key(key).ok_or_else(|| format!("unknown key: {key}"))?;
             if *down {
                 if *ctrl { enigo.key(Key::Control, Direction::Press).ok(); }
@@ -798,7 +1049,7 @@ fn dispatch(
         InputCommand::Text { text } => {
             enigo.text(text).map_err(|e| e.to_string())?;
         }
-        InputCommand::Video { .. } | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
+        InputCommand::Video { .. } | InputCommand::Keyframe {} | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
     }
     Ok(())
 }

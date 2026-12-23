@@ -53,6 +53,7 @@ class AppRepository(private val settingsStore: SettingsStore) {
     val keepAliveEnabled: Flow<Boolean> = settingsStore.keepAliveEnabled
     val savedHosts: Flow<List<SavedHost>> = settingsStore.savedHosts
     val lastTab: Flow<String?> = settingsStore.lastTab
+    val gameOverlayJson: Flow<String?> = settingsStore.gameOverlayJson
 
     init {
         settingsStore.settings
@@ -277,6 +278,10 @@ class AppRepository(private val settingsStore: SettingsStore) {
 
     suspend fun saveLastTab(tab: String) {
         settingsStore.saveLastTab(tab)
+    }
+
+    suspend fun saveGameOverlayJson(jsonStr: String) {
+        settingsStore.saveGameOverlayJson(jsonStr)
     }
 
     /**

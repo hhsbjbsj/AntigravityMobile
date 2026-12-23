@@ -33,6 +33,7 @@ class SettingsStore(private val context: Context) {
         val KEEP_ALIVE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("keep_alive_enabled")
         val SAVED_HOSTS = stringPreferencesKey("saved_hosts_json")
         val LAST_TAB = stringPreferencesKey("last_tab")
+        val GAME_OVERLAY_JSON = stringPreferencesKey("game_overlay_json")
     }
 
     val settings: Flow<ConnectionSettings> = context.dataStore.data.map { p ->
@@ -59,6 +60,9 @@ class SettingsStore(private val context: Context) {
     }
     /** The last tab the user was on, restored on next launch. Null until set. */
     val lastTab: Flow<String?> = context.dataStore.data.map { it[Keys.LAST_TAB] }
+
+    /** Saved JSON for custom virtual gamepad / keyboard overlay layout. */
+    val gameOverlayJson: Flow<String?> = context.dataStore.data.map { it[Keys.GAME_OVERLAY_JSON] }
 
     suspend fun saveConnection(settings: ConnectionSettings) {
         context.dataStore.edit { p ->
@@ -123,5 +127,9 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveLastTab(tab: String) {
         context.dataStore.edit { it[Keys.LAST_TAB] = tab }
+    }
+
+    suspend fun saveGameOverlayJson(jsonStr: String) {
+        context.dataStore.edit { it[Keys.GAME_OVERLAY_JSON] = jsonStr }
     }
 }

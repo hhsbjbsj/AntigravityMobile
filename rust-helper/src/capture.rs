@@ -6,7 +6,7 @@
 
 #[cfg(not(target_os = "macos"))]
 use std::io::ErrorKind::WouldBlock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 #[cfg(not(target_os = "macos"))]
@@ -20,6 +20,17 @@ use tokio::sync::broadcast;
 
 use crate::h264::H264;
 use crate::protocol::{HelperEvent, MonitorInfo};
+
+/// Shared dynamic stream settings updated live from Node/phone (e.g. switching
+/// between 20fps JPEG desktop mode and 60fps H.264 ultra-low-latency game streaming).
+#[derive(Clone)]
+pub struct StreamSettings {
+    pub h264: Arc<AtomicBool>,
+    pub target_fps: Arc<AtomicU32>,
+    pub target_bitrate_kbps: Arc<AtomicU32>,
+    pub target_max_w: Arc<AtomicU32>,
+    pub force_keyframe: Arc<AtomicBool>,
+}
 
 /// Tunables for the capture loop.
 #[derive(Clone, Copy)]
@@ -308,24 +319,36 @@ pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, String> {
 }
 
 /// Spawn the capture thread. It owns its Display/Capturer, reacts immediately
-/// when `active_monitor` changes, and re-creates on DXGI errors.
+/// when `active_monitor` or stream settings change, and re-creates on DXGI errors.
 pub fn spawn(
     frames_tx: broadcast::Sender<Vec<u8>>,
     events_tx: broadcast::Sender<HelperEvent>,
     monitors: Arc<RwLock<Vec<MonitorInfo>>>,
     active_monitor: Arc<AtomicUsize>,
     opts: CaptureOpts,
-    h264: Arc<AtomicBool>,
+    stream: StreamSettings,
 ) {
     std::thread::Builder::new()
         .name("capture".into())
         .spawn(move || loop {
-            if let Err(e) = run_once(&frames_tx, &events_tx, &monitors, &active_monitor, opts, &h264) {
+            if let Err(e) = run_once(&frames_tx, &events_tx, &monitors, &active_monitor, opts, &stream) {
                 log::warn!("capture restarting after error: {e}");
                 std::thread::sleep(Duration::from_millis(300));
             }
         })
         .expect("spawn capture thread");
+}
+
+/// Compute proportional even output dimensions fitting within `max_w` x `max_h`.
+fn fit_even_dims(src_w: usize, src_h: usize, max_w: u32, max_h: u32) -> (usize, usize) {
+    let sw = src_w.max(2) as f64;
+    let sh = src_h.max(2) as f64;
+    let scale = (max_w.max(320) as f64 / sw)
+        .min(max_h.max(240) as f64 / sh)
+        .min(1.0);
+    let ow = (((sw * scale).round() as usize) & !1).max(2);
+    let oh = (((sh * scale).round() as usize) & !1).max(2);
+    (ow, oh)
 }
 
 /// One capturer lifetime on macOS using Apple's native ScreenCaptureKit (`SCStream`).
@@ -339,7 +362,7 @@ fn run_once(
     monitors: &Arc<RwLock<Vec<MonitorInfo>>>,
     active_monitor: &Arc<AtomicUsize>,
     opts: CaptureOpts,
-    h264: &AtomicBool,
+    stream_cfg: &StreamSettings,
 ) -> Result<(), String> {
     use screencapturekit::cm::CMSampleBufferExt;
     use screencapturekit::cv::CVPixelBufferLockFlags;
@@ -416,13 +439,14 @@ fn run_once(
         .or_else(|| sc_displays.get(idx))
         .unwrap_or(&sc_displays[0]);
 
+    let cur_fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(10, 60);
+    let cur_max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
+    let cur_max_h = ((cur_max_w as u64 * 3) / 4).max(720) as u32;
     let src_w = sc_display.width().max(1);
     let src_h = sc_display.height().max(1);
-    let scale = (opts.max_w as f64 / src_w as f64)
-        .min(opts.max_h as f64 / src_h as f64)
-        .min(1.0);
-    let target_w = (((src_w as f64 * scale).round() as u32) & !1).max(2);
-    let target_h = (((src_h as f64 * scale).round() as u32) & !1).max(2);
+    let (tw, th) = fit_even_dims(src_w as usize, src_h as usize, cur_max_w, cur_max_h);
+    let target_w = tw as u32;
+    let target_h = th as u32;
 
     let filter = SCContentFilter::create()
         .with_display(sc_display)
@@ -434,7 +458,7 @@ fn run_once(
         .with_width(target_w)
         .with_height(target_h)
         .with_pixel_format(PixelFormat::BGRA)
-        .with_fps(opts.fps)
+        .with_fps(cur_fps)
         .with_shows_cursor(true)
         .with_queue_depth(2);
 
@@ -456,7 +480,7 @@ fn run_once(
         target_mac.height,
         target_w,
         target_h,
-        opts.fps
+        cur_fps
     );
 
     let mon_list = monitors.read().map(|g| g.clone()).unwrap_or_default();
@@ -474,11 +498,11 @@ fn run_once(
     let (lock, cvar) = &*slot;
 
     loop {
-        if active_monitor.load(Ordering::Relaxed) != idx {
-            log::info!(
-                "switching macOS ScreenCaptureKit from monitor #{idx} to #{}",
-                active_monitor.load(Ordering::Relaxed)
-            );
+        if active_monitor.load(Ordering::Relaxed) != idx
+            || stream_cfg.target_fps.load(Ordering::Relaxed).clamp(10, 60) != cur_fps
+            || stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560) != cur_max_w
+        {
+            log::info!("restarting macOS ScreenCaptureKit for monitor/stream config change");
             let _ = stream.stop_capture();
             return Ok(());
         }
@@ -486,7 +510,7 @@ fn run_once(
         let maybe_frame = {
             let guard = lock.lock().map_err(|_| "frame slot poisoned".to_string())?;
             let (mut guard, _) = cvar
-                .wait_timeout(guard, Duration::from_millis(200))
+                .wait_timeout(guard, Duration::from_millis(100))
                 .map_err(|_| "frame slot wait poisoned".to_string())?;
             guard.take()
         };
@@ -500,16 +524,18 @@ fn run_once(
             continue;
         }
 
-        if h264.load(Ordering::Relaxed) {
-            let (rgb, ow, oh) = downsample_rgb(&raw.bgra, raw.w, raw.h, raw.stride, 1, true);
-            if enc.is_none() {
-                match H264::new(opts.fps, 2_200_000) {
+        if stream_cfg.h264.load(Ordering::Relaxed) {
+            let bitrate_bps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(800, 12000) * 1000;
+            let need_reinit = enc.as_ref().map(|e| !e.matches_params(cur_fps, bitrate_bps)).unwrap_or(true);
+            if need_reinit {
+                match H264::new(cur_fps, bitrate_bps) {
                     Ok(e) => enc = Some(e),
                     Err(e) => log::warn!("h264 init failed, staying on JPEG: {e}"),
                 }
             }
             if let Some(e) = enc.as_mut() {
-                match e.encode(&rgb, ow, oh) {
+                let force_key = stream_cfg.force_keyframe.swap(false, Ordering::Relaxed);
+                match e.encode_bgra(&raw.bgra, raw.w, raw.h, raw.stride, raw.w, raw.h, force_key) {
                     Ok(pkt) => { let _ = frames_tx.send(pkt); }
                     Err(err) => log::debug!("h264 encode failed: {err}"),
                 }
@@ -536,7 +562,7 @@ fn run_once(
     monitors: &Arc<RwLock<Vec<MonitorInfo>>>,
     active_monitor: &Arc<AtomicUsize>,
     opts: CaptureOpts,
-    h264: &AtomicBool,
+    stream_cfg: &StreamSettings,
 ) -> Result<(), String> {
     // Refresh monitor catalog before opening capturer (handles hot-plug / resolution changes).
     if let Ok(fresh) = enumerate_monitors() {
@@ -574,8 +600,6 @@ fn run_once(
         keep_awake: crate::power::is_enabled(),
     });
 
-    let factor = downsample_factor(w as u32, h as u32, opts.max_w, opts.max_h);
-    let frame_interval = Duration::from_millis((1000 / opts.fps.max(1)) as u64);
     let mut enc: Option<H264> = None;
 
     loop {
@@ -585,6 +609,10 @@ fn run_once(
             return Ok(());
         }
 
+        let use_h264 = stream_cfg.h264.load(Ordering::Relaxed);
+        let cur_fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(10, 60);
+        let frame_interval = Duration::from_micros(1_000_000 / cur_fps as u64);
+
         let t0 = Instant::now();
         match cap.frame() {
             Ok(frame) => {
@@ -592,22 +620,28 @@ fn run_once(
                     // Drain DXGI frame without spending CPU on JPEG/H264 encode.
                 } else {
                     let stride = frame.len() / h;
-                    if h264.load(Ordering::Relaxed) {
-                        let (rgb, ow, oh) = downsample_rgb(&frame, w, h, stride, factor, true);
-                        if enc.is_none() {
-                            match H264::new(opts.fps, 2_200_000) {
+                    let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
+                    let max_h = ((max_w as u64 * 3) / 4).max(720) as u32;
+                    if use_h264 {
+                        let (ow, oh) = fit_even_dims(w, h, max_w, max_h);
+                        let bitrate_bps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(800, 12000) * 1000;
+                        let need_reinit = enc.as_ref().map(|e| !e.matches_params(cur_fps, bitrate_bps)).unwrap_or(true);
+                        if need_reinit {
+                            match H264::new(cur_fps, bitrate_bps) {
                                 Ok(e) => enc = Some(e),
                                 Err(e) => log::warn!("h264 init failed, staying on JPEG: {e}"),
                             }
                         }
                         if let Some(e) = enc.as_mut() {
-                            match e.encode(&rgb, ow, oh) {
+                            let force_key = stream_cfg.force_keyframe.swap(false, Ordering::Relaxed);
+                            match e.encode_bgra(&frame, w, h, stride, ow, oh, force_key) {
                                 Ok(pkt) => { let _ = frames_tx.send(pkt); }
                                 Err(err) => log::debug!("h264 encode failed: {err}"),
                             }
                         }
                     } else {
                         enc = None;
+                        let factor = downsample_factor(w as u32, h as u32, max_w, max_h);
                         match encode_jpeg(&frame, w, h, stride, factor, opts.quality) {
                             Ok(mut jpeg) => {
                                 jpeg.insert(0, 0x4A);
@@ -619,7 +653,7 @@ fn run_once(
                 }
             }
             Err(ref e) if e.kind() == WouldBlock => {
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
             Err(e) => return Err(e.to_string()),

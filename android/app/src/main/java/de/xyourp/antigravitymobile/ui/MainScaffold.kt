@@ -93,6 +93,10 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val files by filesVm.state.collectAsStateWithLifecycle()
     val git by gitVm.state.collectAsStateWithLifecycle()
     val currentFrame by screenVm.currentFrame.collectAsStateWithLifecycle()
+    val streamPreset by screenVm.streamPreset.collectAsStateWithLifecycle()
+    val liveFps by screenVm.liveFps.collectAsStateWithLifecycle()
+    val gameMode by screenVm.gameMode.collectAsStateWithLifecycle()
+    val gameProfile by screenVm.gameProfile.collectAsStateWithLifecycle()
     val screenAuto by screenVm.autoRefresh.collectAsStateWithLifecycle()
     val cursorSize by screenVm.cursorSize.collectAsStateWithLifecycle()
     val cursorAlpha by screenVm.cursorAlpha.collectAsStateWithLifecycle()
@@ -275,6 +279,11 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                 }
                 Tab.Screen -> ScreenScreen(
                     currentFrame = currentFrame,
+                    videoPackets = screenVm.videoPackets,
+                    streamPreset = streamPreset,
+                    liveFps = liveFps,
+                    gameMode = gameMode,
+                    gameProfile = gameProfile,
                     autoRefresh = screenAuto,
                     cursorSize = cursorSize,
                     cursorAlpha = cursorAlpha,
@@ -290,6 +299,15 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     isFullscreen = screenFullscreen,
                     onSelectMonitor = { screenVm.selectMonitor(it) },
                     onToggleFullscreen = { screenFullscreen = !screenFullscreen },
+                    onCycleStreamPreset = { screenVm.cycleStreamPreset() },
+                    onRequestKeyframe = { screenVm.requestKeyframe() },
+                    onFpsUpdate = { screenVm.updateLiveFps(it) },
+                    onSetGameMode = { screenVm.setGameMode(it) },
+                    onGameProfileChange = { screenVm.updateGameProfile(it) },
+                    onGameProfileSave = { screenVm.persistGameProfile(it) },
+                    onKeyHold = { key, down -> screenVm.keyHold(key, down) },
+                    onRelMove = { dx, dy -> screenVm.relMove(dx, dy) },
+                    onRelButton = { btn, down -> screenVm.relButton(btn, down) },
                     onSetMouseMode = { screenVm.setMouseMode(it) },
                     onTap = { x, y -> screenVm.click(x, y) },
                     onMouse = { type, x, y, button, dx, dy -> screenVm.mouse(type, x, y, button, dx, dy) },

@@ -1,0 +1,617 @@
+package de.xyourp.antigravitymobile.ui.screen
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+private fun parseAccent(hex: String): Color = runCatching {
+    Color(android.graphics.Color.parseColor(hex))
+}.getOrDefault(Color(0xFF38BDF8))
+
+/**
+ * Moonlight/Genshin-style multi-touch virtual gamepad & keyboard mapping overlay.
+ *
+ * Play mode:
+ * - Simultaneous independent multi-touch pointers for WASD 360° joystick, holdable
+ *   combat/skill buttons (left/right click, E, Q, Space, 1-4, etc.), and free 3D
+ *   camera panning (`RelMove`) on any empty area of the screen.
+ *
+ * Edit mode:
+ * - Drag any button or joystick anywhere, resize, rebind keys, add/delete buttons,
+ *   adjust camera sensitivity & opacity, or switch between Genshin / FPS presets.
+ */
+@Composable
+fun GameOverlay(
+    profile: GameOverlayProfile,
+    editing: Boolean,
+    onProfileChange: (GameOverlayProfile) -> Unit,
+    onFinishEditing: () -> Unit,
+    onKeyHold: (key: String, down: Boolean) -> Unit,
+    onRelMove: (dx: Int, dy: Int) -> Unit,
+    onRelButton: (button: String, down: Boolean) -> Unit,
+    onTapNormalized: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val latestProfile by rememberUpdatedState(profile)
+    val latestOnKeyHold by rememberUpdatedState(onKeyHold)
+    val latestOnRelMove by rememberUpdatedState(onRelMove)
+    val latestOnRelButton by rememberUpdatedState(onRelButton)
+    val latestOnTap by rememberUpdatedState(onTapNormalized)
+
+    // Visual pressed state per control id + joystick thumb offset (-1..1)
+    val pressedIds = remember { mutableStateMapOf<String, Boolean>() }
+    var joyKnob by remember { mutableStateOf(Offset.Zero) }
+    var selectedEditId by remember { mutableStateOf<String?>(null) }
+
+    // Track currently held remote keys & mouse buttons so we ALWAYS release cleanly on exit/pause
+    val heldKeys = remember { linkedSetOf<String>() }
+    val heldMouseButtons = remember { linkedSetOf<String>() }
+
+    fun setRemoteKey(key: String, down: Boolean) {
+        if (key.isBlank()) return
+        if (down) {
+            if (heldKeys.add(key)) latestOnKeyHold(key, true)
+        } else {
+            if (heldKeys.remove(key)) latestOnKeyHold(key, false)
+        }
+    }
+
+    fun setRemoteMouse(button: String, down: Boolean) {
+        if (down) {
+            if (heldMouseButtons.add(button)) latestOnRelButton(button, true)
+        } else {
+            if (heldMouseButtons.remove(button)) latestOnRelButton(button, false)
+        }
+    }
+
+    fun releaseAllHeld() {
+        heldKeys.toList().forEach { setRemoteKey(it, false) }
+        heldMouseButtons.toList().forEach { setRemoteMouse(it, false) }
+        pressedIds.clear()
+        joyKnob = Offset.Zero
+    }
+
+    DisposableEffect(editing) {
+        if (editing) releaseAllHeld()
+        onDispose { releaseAllHeld() }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        // ── PLAY MODE: Unified multi-touch pointer dispatcher (zero interference between hands!) ──
+        if (!editing) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(widthPx, heightPx) {
+                        // Pointer role assignments:
+                        // - buttonPointers: PointerId -> VirtualControlItem
+                        // - joyPointer: PointerId? + center Offset + radiusPx
+                        // - camPointer: PointerId? + lastPos + startPos + downAtMs + moved
+                        val btnPointers = HashMap<PointerId, VirtualControlItem>()
+                        var joyPointer: PointerId? = null
+                        var joyCenter = Offset.Zero
+                        var joyRadius = 100f
+                        var joyItemId = ""
+
+                        var camPointer: PointerId? = null
+                        var camLastPos = Offset.Zero
+                        var camStartPos = Offset.Zero
+                        var camStartMs = 0L
+                        var camMoved = false
+                        var camCarryX = 0f
+                        var camCarryY = 0f
+
+                        fun updateJoystick(pos: Offset) {
+                            val d = pos - joyCenter
+                            val dist = hypot(d.x, d.y)
+                            val clamped = if (dist > joyRadius && dist > 0f) {
+                                Offset(d.x / dist * joyRadius, d.y / dist * joyRadius)
+                            } else d
+                            val nx = (clamped.x / joyRadius).coerceIn(-1f, 1f)
+                            val ny = (clamped.y / joyRadius).coerceIn(-1f, 1f)
+                            joyKnob = Offset(nx, ny)
+                            val dead = 0.26f
+                            setRemoteKey("w", ny < -dead)
+                            setRemoteKey("s", ny > dead)
+                            setRemoteKey("a", nx < -dead)
+                            setRemoteKey("d", nx > dead)
+                        }
+
+                        fun releaseJoystick() {
+                            joyPointer = null
+                            if (joyItemId.isNotEmpty()) pressedIds.remove(joyItemId)
+                            joyKnob = Offset.Zero
+                            setRemoteKey("w", false)
+                            setRemoteKey("s", false)
+                            setRemoteKey("a", false)
+                            setRemoteKey("d", false)
+                        }
+
+                        fun hitTest(pos: Offset): VirtualControlItem? {
+                            val items = latestProfile.items
+                            // Check buttons first (higher precision), then joystick
+                            var bestBtn: VirtualControlItem? = null
+                            var bestDist = Float.MAX_VALUE
+                            for (item in items) {
+                                if (item.kind == "joystick") continue
+                                val cx = item.x * widthPx
+                                val cy = item.y * heightPx
+                                val r = with(density) { (item.sizeDp * 0.56f).dp.toPx() }
+                                val dist = hypot(pos.x - cx, pos.y - cy)
+                                if (dist <= r && dist < bestDist) {
+                                    bestDist = dist
+                                    bestBtn = item
+                                }
+                            }
+                            if (bestBtn != null) return bestBtn
+                            for (item in items) {
+                                if (item.kind != "joystick") continue
+                                val cx = item.x * widthPx
+                                val cy = item.y * heightPx
+                                val r = with(density) { (item.sizeDp * 0.65f).dp.toPx() }
+                                if (hypot(pos.x - cx, pos.y - cy) <= r) return item
+                            }
+                            return null
+                        }
+
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                for (change in event.changes) {
+                                    val pid = change.id
+                                    val pos = change.position
+
+                                    // Pointer DOWN
+                                    if (change.pressed && !change.previousPressed) {
+                                        val hit = hitTest(pos)
+                                        if (hit != null) {
+                                            change.consume()
+                                            if (hit.kind == "joystick" && joyPointer == null) {
+                                                joyPointer = pid
+                                                joyItemId = hit.id
+                                                joyCenter = Offset(hit.x * widthPx, hit.y * heightPx)
+                                                joyRadius = with(density) { (hit.sizeDp * 0.45f).dp.toPx() }.coerceAtLeast(48f)
+                                                pressedIds[hit.id] = true
+                                                updateJoystick(pos)
+                                            } else if (hit.kind != "joystick") {
+                                                btnPointers[pid] = hit
+                                                pressedIds[hit.id] = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                when (hit.kind) {
+                                                    "mouse_left" -> setRemoteMouse("left", true)
+                                                    "mouse_right" -> setRemoteMouse("right", true)
+                                                    else -> setRemoteKey(hit.key, true)
+                                                }
+                                            }
+                                        } else if (camPointer == null) {
+                                            // Empty screen area -> 3D camera touchpad (or quick tap to click)
+                                            camPointer = pid
+                                            camLastPos = pos
+                                            camStartPos = pos
+                                            camStartMs = change.uptimeMillis
+                                            camMoved = false
+                                            camCarryX = 0f
+                                            camCarryY = 0f
+                                            change.consume()
+                                        }
+                                        continue
+                                    }
+
+                                    // Pointer MOVE
+                                    if (change.pressed) {
+                                        if (pid == joyPointer) {
+                                            updateJoystick(pos)
+                                            change.consume()
+                                        } else if (btnPointers.containsKey(pid)) {
+                                            change.consume()
+                                        } else if (pid == camPointer) {
+                                            val delta = pos - camLastPos
+                                            camLastPos = pos
+                                            if (!camMoved && (pos - camStartPos).getDistance() > 10f) {
+                                                camMoved = true
+                                            }
+                                            if (camMoved && delta != Offset.Zero) {
+                                                val sens = latestProfile.cameraSensitivity * 1.15f
+                                                camCarryX += delta.x * sens
+                                                camCarryY += delta.y * sens
+                                                val sendX = camCarryX.toInt()
+                                                val sendY = camCarryY.toInt()
+                                                if (sendX != 0 || sendY != 0) {
+                                                    camCarryX -= sendX
+                                                    camCarryY -= sendY
+                                                    latestOnRelMove(sendX, sendY)
+                                                }
+                                            }
+                                            change.consume()
+                                        }
+                                        continue
+                                    }
+
+                                    // Pointer UP / CANCEL
+                                    if (!change.pressed) {
+                                        if (pid == joyPointer) {
+                                            releaseJoystick()
+                                            change.consume()
+                                        } else if (btnPointers.containsKey(pid)) {
+                                            val item = btnPointers.remove(pid)
+                                            if (item != null) {
+                                                // Only release if no other finger is holding the same control
+                                                val stillHeld = btnPointers.values.any { it.id == item.id }
+                                                if (!stillHeld) {
+                                                    pressedIds.remove(item.id)
+                                                    when (item.kind) {
+                                                        "mouse_left" -> setRemoteMouse("left", false)
+                                                        "mouse_right" -> setRemoteMouse("right", false)
+                                                        else -> setRemoteKey(item.key, false)
+                                                    }
+                                                }
+                                            }
+                                            change.consume()
+                                        } else if (pid == camPointer) {
+                                            if (!camMoved && (change.uptimeMillis - camStartMs) < 220L) {
+                                                latestOnTap(
+                                                    (camStartPos.x / widthPx).coerceIn(0f, 1f),
+                                                    (camStartPos.y / heightPx).coerceIn(0f, 1f),
+                                                )
+                                            }
+                                            camPointer = null
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            )
+        }
+
+        // ── VISUAL LAYER: Render all virtual buttons & joystick (draggable in Edit Mode) ──
+        profile.items.forEach { item ->
+            val sizeDp = item.sizeDp.dp
+            val sizePx = with(density) { sizeDp.toPx() }
+            val leftPx = (item.x * widthPx - sizePx / 2f).roundToInt()
+            val topPx = (item.y * heightPx - sizePx / 2f).roundToInt()
+            val isPressed = pressedIds[item.id] == true
+            val isSelected = editing && selectedEditId == item.id
+            val accent = parseAccent(item.accentHex)
+
+            val editModifier = if (editing) {
+                Modifier
+                    .clickable { selectedEditId = item.id }
+                    .pointerInput(item.id, widthPx, heightPx) {
+                        detectDragGestures(
+                            onDragStart = { selectedEditId = item.id },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val updated = latestProfile.items.map { cur ->
+                                    if (cur.id == item.id) {
+                                        cur.copy(
+                                            x = (cur.x + dragAmount.x / widthPx).coerceIn(0.04f, 0.96f),
+                                            y = (cur.y + dragAmount.y / heightPx).coerceIn(0.06f, 0.94f),
+                                        )
+                                    } else cur
+                                }
+                                onProfileChange(latestProfile.copy(items = updated))
+                            },
+                        )
+                    }
+            } else {
+                Modifier
+            }
+
+            if (item.kind == "joystick") {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(leftPx, topPx) }
+                        .size(sizeDp)
+                        .then(editModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val alpha = if (editing) 0.92f else profile.opacity
+                    Canvas(Modifier.fillMaxSize()) {
+                        val r = size.minDimension / 2f
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.34f * alpha),
+                            radius = r,
+                        )
+                        drawCircle(
+                            color = (if (isSelected) Color(0xFFFBBF24) else accent).copy(alpha = (if (isPressed || isSelected) 0.95f else 0.55f) * alpha),
+                            radius = r - 2.dp.toPx(),
+                            style = Stroke(width = if (isSelected) 3.dp.toPx() else 2.dp.toPx()),
+                        )
+                        // Subtle directional crosshairs
+                        val knobR = r * 0.36f
+                        val knobCenter = Offset(
+                            center.x + joyKnob.x * (r - knobR),
+                            center.y + joyKnob.y * (r - knobR),
+                        )
+                        drawCircle(
+                            color = accent.copy(alpha = (if (isPressed) 0.85f else 0.50f) * alpha),
+                            radius = knobR,
+                            center = knobCenter,
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.85f * alpha),
+                            radius = knobR,
+                            center = knobCenter,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                    if (!isPressed) {
+                        Text(
+                            text = "WASD",
+                            color = Color.White.copy(alpha = 0.65f * alpha),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            } else {
+                val alpha = if (editing) 0.95f else profile.opacity
+                Surface(
+                    shape = CircleShape,
+                    color = if (isPressed) {
+                        accent.copy(alpha = 0.82f)
+                    } else {
+                        Color(0xFF0F172A).copy(alpha = 0.58f * alpha)
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 2.5.dp else 1.5.dp,
+                        color = if (isSelected) {
+                            Color(0xFFFBBF24)
+                        } else {
+                            accent.copy(alpha = (if (isPressed) 1f else 0.72f) * alpha)
+                        },
+                    ),
+                    modifier = Modifier
+                        .offset { IntOffset(leftPx, topPx) }
+                        .size(sizeDp)
+                        .then(editModifier),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                        Text(
+                            text = item.label,
+                            color = Color.White.copy(alpha = if (isPressed) 1f else (0.92f * alpha).coerceAtLeast(0.45f)),
+                            fontSize = if (item.sizeDp >= 64f) 15.sp else if (item.label.length >= 3) 11.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── EDIT MODE FLOATING CONTROL BAR ──
+        if (editing) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xE60B1120),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        Text("按键布局编辑 · 拖动调整位置", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        EditorPill("⚔️ 原神预设") {
+                            selectedEditId = null
+                            onProfileChange(genshinPreset())
+                        }
+                        EditorPill("🎯 动作/FPS") {
+                            selectedEditId = null
+                            onProfileChange(fpsActionPreset())
+                        }
+                        EditorPill("➕ 加按键") {
+                            val newId = "custom_${System.currentTimeMillis() % 100000}"
+                            val added = VirtualControlItem(
+                                id = newId,
+                                label = "G",
+                                kind = "key",
+                                key = "g",
+                                x = 0.50f,
+                                y = 0.50f,
+                                sizeDp = 52f,
+                                accentHex = "#38BDF8",
+                            )
+                            onProfileChange(profile.copy(items = profile.items + added))
+                            selectedEditId = newId
+                        }
+                        Surface(
+                            onClick = onFinishEditing,
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF2563EB),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text("完成", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Global sensitivity & opacity row (or selected button inspector)
+                    val selected = profile.items.firstOrNull { it.id == selectedEditId }
+                    if (selected != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("已选「${selected.label}」大小", color = Color.White, fontSize = 11.sp)
+                            val minS = if (selected.kind == "joystick") 100f else 38f
+                            val maxS = if (selected.kind == "joystick") 190f else 96f
+                            Slider(
+                                value = selected.sizeDp.coerceIn(minS, maxS),
+                                onValueChange = { sz ->
+                                    onProfileChange(profile.copy(items = profile.items.map {
+                                        if (it.id == selected.id) it.copy(sizeDp = sz) else it
+                                    }))
+                                },
+                                valueRange = minS..maxS,
+                                modifier = Modifier.weight(1f).height(24.dp),
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFFFBBF24), activeTrackColor = Color(0xFFFBBF24)),
+                            )
+                            if (selected.kind != "joystick") {
+                                IconButton(
+                                    onClick = {
+                                        onProfileChange(profile.copy(items = profile.items.filterNot { it.id == selected.id }))
+                                        selectedEditId = null
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(Icons.Filled.Delete, "删除按键", tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        if (selected.kind != "joystick") {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                BINDABLE_KEYS.forEach { (spec, title) ->
+                                    val parts = spec.split(":")
+                                    val kKind = parts[0]
+                                    val kKey = parts[1]
+                                    val active = selected.kind == kKind && selected.key.equals(kKey, ignoreCase = true)
+                                    Surface(
+                                        onClick = {
+                                            val shortLabel = when {
+                                                kKind == "mouse_left" -> "普攻"
+                                                kKind == "mouse_right" -> "冲刺"
+                                                kKey == "Space" -> "跳"
+                                                kKey == "Escape" -> "Esc"
+                                                else -> kKey.uppercase()
+                                            }
+                                            onProfileChange(profile.copy(items = profile.items.map {
+                                                if (it.id == selected.id) it.copy(kind = kKind, key = kKey, label = shortLabel) else it
+                                            }))
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (active) Color(0xFF2563EB) else Color.White.copy(alpha = 0.12f),
+                                    ) {
+                                        Text(
+                                            title,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("视角灵敏度 ${String.format("%.1f", profile.cameraSensitivity)}x", color = Color.White, fontSize = 11.sp)
+                            Slider(
+                                value = profile.cameraSensitivity,
+                                onValueChange = { onProfileChange(profile.copy(cameraSensitivity = it)) },
+                                valueRange = 0.5f..3.0f,
+                                modifier = Modifier.weight(1f).height(24.dp),
+                            )
+                            Text("透明度 ${(profile.opacity * 100).roundToInt()}%", color = Color.White, fontSize = 11.sp)
+                            Slider(
+                                value = profile.opacity,
+                                onValueChange = { onProfileChange(profile.copy(opacity = it)) },
+                                valueRange = 0.30f..1.0f,
+                                modifier = Modifier.weight(1f).height(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorPill(label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = 0.14f),
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}

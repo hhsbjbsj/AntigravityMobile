@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Keyboard
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -86,6 +89,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.withTimeoutOrNull
 import de.xyourp.antigravitymobile.R
 import de.xyourp.antigravitymobile.net.MonitorInfo
+import de.xyourp.antigravitymobile.net.VideoPacket
+import kotlinx.coroutines.flow.SharedFlow
 
 enum class InputMode { Touch, Mouse }
 
@@ -98,6 +103,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun ScreenScreen(
     currentFrame: android.graphics.Bitmap?,
+    videoPackets: SharedFlow<VideoPacket>,
+    streamPreset: StreamQualityPreset,
+    liveFps: Int,
+    gameMode: Boolean,
+    gameProfile: GameOverlayProfile,
     autoRefresh: Boolean,
     cursorSize: Int,
     cursorAlpha: Float,
@@ -113,6 +123,15 @@ fun ScreenScreen(
     isFullscreen: Boolean,
     onSelectMonitor: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onCycleStreamPreset: () -> Unit,
+    onRequestKeyframe: () -> Unit,
+    onFpsUpdate: (Int) -> Unit,
+    onSetGameMode: (Boolean) -> Unit,
+    onGameProfileChange: (GameOverlayProfile) -> Unit,
+    onGameProfileSave: (GameOverlayProfile) -> Unit,
+    onKeyHold: (String, Boolean) -> Unit,
+    onRelMove: (Int, Int) -> Unit,
+    onRelButton: (String, Boolean) -> Unit,
     onSetMouseMode: (Boolean) -> Unit,
     onTap: (Float, Float) -> Unit,
     onMouse: (String, Float, Float, String, Float?, Float?) -> Unit,
@@ -127,13 +146,21 @@ fun ScreenScreen(
     var preferLandscape by remember { mutableStateOf(true) }
     var hudExpanded by remember { mutableStateOf(true) }
     var showFullscreenKeyboard by remember { mutableStateOf(false) }
+    var editingKeymap by remember { mutableStateOf(false) }
     var dismissElevationHint by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = isFullscreen) {
-        if (showFullscreenKeyboard) {
-            showFullscreenKeyboard = false
-        } else {
-            onToggleFullscreen()
+    BackHandler(enabled = isFullscreen || gameMode) {
+        when {
+            editingKeymap -> {
+                onGameProfileSave(gameProfile)
+                editingKeymap = false
+            }
+            showFullscreenKeyboard -> showFullscreenKeyboard = false
+            gameMode -> {
+                onSetGameMode(false)
+                if (isFullscreen) onToggleFullscreen()
+            }
+            else -> onToggleFullscreen()
         }
     }
 
@@ -169,6 +196,7 @@ fun ScreenScreen(
     LaunchedEffect(isFullscreen) {
         if (!isFullscreen) {
             showFullscreenKeyboard = false
+            editingKeymap = false
             hudExpanded = true
         }
     }
@@ -265,12 +293,18 @@ fun ScreenScreen(
             }
 
             var everLoaded by remember { mutableStateOf(false) }
+            val activeMonInfo = monitors.getOrNull(activeMonitor) ?: monitors.firstOrNull()
+            if (activeMonInfo != null && activeMonInfo.width > 0 && activeMonInfo.height > 0) {
+                imgAspect = activeMonInfo.width.toFloat() / activeMonInfo.height.toFloat()
+            }
             if (currentFrame != null) {
                 everLoaded = true
                 val w = currentFrame.width.toFloat()
                 val h = currentFrame.height.toFloat()
                 if (h > 0) imgAspect = w / h
             }
+            val useHardwareH264 = streamPreset.codec == "h264" && helperConnected == true
+            if (useHardwareH264 && liveFps > 0) everLoaded = true
 
             Box(
                 Modifier.fillMaxSize()
@@ -679,7 +713,18 @@ fun ScreenScreen(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (currentFrame != null) {
+                if (useHardwareH264) {
+                    val hintW = (activeMonInfo?.width ?: streamPreset.maxW).coerceAtMost(streamPreset.maxW)
+                    val hintH = (hintW / imgAspect.coerceIn(0.5f, 3.0f)).toInt().coerceAtLeast(360)
+                    H264SurfaceView(
+                        videoFlow = videoPackets,
+                        widthHint = hintW,
+                        heightHint = hintH,
+                        onNeedKeyframe = onRequestKeyframe,
+                        onFpsUpdate = onFpsUpdate,
+                        modifier = Modifier.aspectRatio(imgAspect.coerceIn(0.5f, 3.0f)),
+                    )
+                } else if (currentFrame != null) {
                     Image(
                         bitmap = currentFrame.asImageBitmap(),
                         contentDescription = "实时画面",
@@ -721,9 +766,27 @@ fun ScreenScreen(
                     )
                 }
 
-                if (!everLoaded || currentFrame == null) {
+                if (!useHardwareH264 && (!everLoaded || currentFrame == null)) {
                     WaitingOverlay(everLoaded)
                 }
+            }
+
+            // Virtual Gamepad / Keyboard Mapping Overlay (Genshin Impact / FPS / Custom)
+            if (gameMode) {
+                GameOverlay(
+                    profile = gameProfile,
+                    editing = editingKeymap,
+                    onProfileChange = onGameProfileChange,
+                    onFinishEditing = {
+                        onGameProfileSave(gameProfile)
+                        editingKeymap = false
+                    },
+                    onKeyHold = onKeyHold,
+                    onRelMove = onRelMove,
+                    onRelButton = onRelButton,
+                    onTapNormalized = onTap,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             // Visual indicator when left button is held / dragging a window
@@ -821,6 +884,31 @@ fun ScreenScreen(
                             offset = Offset.Zero
                         }
                     }
+                    // Stream codec/FPS badge (tap to cycle 60fps H.264 / 900p HD / 30fps / JPEG)
+                    OverlayChip(
+                        label = if (useHardwareH264 && liveFps > 0) "⚡ ${liveFps}fps" else if (useHardwareH264) "⚡ 60fps" else "JPEG",
+                    ) { onCycleStreamPreset() }
+                    // One-tap Game Streaming Mode (Landscape Fullscreen + H.264 60fps + Genshin Keymap!)
+                    Surface(
+                        onClick = {
+                            preferLandscape = true
+                            onSetGameMode(true)
+                            if (!isFullscreen) onToggleFullscreen()
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xCC2563EB),
+                        contentColor = Color.White,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Filled.SportsEsports, "游戏模式", modifier = Modifier.size(17.dp))
+                            Text("游戏键位", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                    }
                     Surface(
                         onClick = onToggleFullscreen,
                         shape = RoundedCornerShape(18.dp),
@@ -888,6 +976,40 @@ fun ScreenScreen(
                                     offset = Offset.Zero
                                 }
                             }
+                            OverlayChip(
+                                label = if (useHardwareH264 && liveFps > 0) "⚡ ${liveFps}fps · ${streamPreset.maxW}p" else streamPreset.label.substringBefore(" ·"),
+                            ) { onCycleStreamPreset() }
+                            IconButton(
+                                onClick = {
+                                    val next = !gameMode
+                                    onSetGameMode(next)
+                                    if (!next) editingKeymap = false
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.SportsEsports,
+                                    "开关游戏虚拟键位",
+                                    tint = if (gameMode) Color(0xFF38BDF8) else Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            if (gameMode) {
+                                IconButton(
+                                    onClick = {
+                                        if (editingKeymap) onGameProfileSave(gameProfile)
+                                        editingKeymap = !editingKeymap
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        "自定义键位布局",
+                                        tint = if (editingKeymap) Color(0xFFFBBF24) else Color.White,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { onSetMouseMode(inputMode == InputMode.Touch) },
                                 modifier = Modifier.size(36.dp),
@@ -944,7 +1066,14 @@ fun ScreenScreen(
                                 )
                             }
                             IconButton(
-                                onClick = onToggleFullscreen,
+                                onClick = {
+                                    if (editingKeymap) {
+                                        onGameProfileSave(gameProfile)
+                                        editingKeymap = false
+                                    }
+                                    onSetGameMode(false)
+                                    onToggleFullscreen()
+                                },
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(

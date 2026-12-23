@@ -33,6 +33,8 @@ let pairingCode = null;
 let elevated = false;
 let keepAwake = true;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
+let latestH264Key = null; // last tagged H.264 IDR keyframe packet
+let lastKeyReqAt = 0;
 
 // Outbound queue for keystroke/text commands that arrive while the helper WS is
 // mid-reconnect (backoff up to 10 s). Without this, typing "sometimes does
@@ -61,6 +63,7 @@ function connect() {
     ws.on('open', () => {
         connected = true;
         backoff = 500;
+        try { ws._socket?.setNoDelay?.(true); } catch { /* ignore */ }
         console.log(`🖥️  Connected to desktop-helper at ${HELPER_URL}`);
         helperEvents.emit('status', { connected: true });
         flushPending(); // deliver keystrokes typed during the reconnect gap
@@ -73,6 +76,8 @@ function connect() {
             // thumbnail) stays valid even while the phone is on the H.264 stream.
             if (data.length > 0 && data[0] === 0x4A) {
                 latestFrame = data.subarray(1);
+            } else if (data.length > 1 && data[0] === 0x48 && data[1] === 1) {
+                latestH264Key = data;
             }
             // Forward the full tagged buffer to phone clients (they demux it).
             helperEvents.emit('frame', data);
@@ -163,6 +168,21 @@ export function setKeepAwake(enabled) {
     return ok;
 }
 
+export function setVideoConfig({ codec = 'jpeg', fps, bitrateKbps, maxW } = {}) {
+    const cmd = { type: 'video', codec: codec === 'h264' ? 'h264' : 'jpeg' };
+    if (Number.isFinite(Number(fps))) cmd.fps = Math.round(Number(fps));
+    if (Number.isFinite(Number(bitrateKbps))) cmd.bitrate_kbps = Math.round(Number(bitrateKbps));
+    if (Number.isFinite(Number(maxW))) cmd.max_w = Math.round(Number(maxW));
+    return sendInput(cmd);
+}
+
+export function requestKeyframe() {
+    const now = Date.now();
+    if (now - lastKeyReqAt < 400) return false;
+    lastKeyReqAt = now;
+    return sendInput({ type: 'keyframe' });
+}
+
 export function isConnected() { return connected; }
 export function isElevated() { return elevated; }
 export function isKeepAwake() { return keepAwake; }
@@ -170,3 +190,4 @@ export function getGeometry() { return geometry; }
 export function getMonitors() { return monitors; }
 export function getPairingCode() { return pairingCode; }
 export function getLatestFrame() { return latestFrame; }
+export function getLatestH264Key() { return latestH264Key; }

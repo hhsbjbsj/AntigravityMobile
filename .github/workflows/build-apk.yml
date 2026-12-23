@@ -259,6 +259,7 @@ jobs:
           - **🍎 macOS 便携包**：\`AntigravityMobile-${TAG}-macOS.zip\`（原生 Retina 多屏控屏引擎，解压后双击 \`点我一键启动-macOS.command\` 即可运行）
 
           ### 核心特性
+          - 🎮 **极速 60fps 硬件 H.264 游戏串流 + 原神虚拟按键映射（v2.0 重磅）**：Rust 多线程零分配直转 BGRA→I420 H.264 + Android 硬件 `MediaCodec` (`KEY_LOW_LATENCY`) 零拷贝直出 `SurfaceView`；内置**原神专属 / 通用动作 FPS 预设**（360° WASD 摇杆、右屏 3D 相对视角滑动、普攻长按重击 / E / Q / 冲刺 / 跳跃 / 1-4 切人 / Win32 硬件扫描码注入），支持全自由拖拽自定义键位布局与灵敏度保存
           - 🤖 **模型切换 + GPT 风格推理强度滑块**：对话输入框上方一键调节 Gemini / Claude / Orchestrator 模型及 4 档推理深度（低 / 中 / 高 / 超高）
           - 📖 **ChatGPT 级原生排版**：全新 Compose 富文本渲染引擎，清晰段落留白、列表悬挂缩进、行内代码高亮与一键复制代码块
           - 📊 **Antigrative 用量仪表盘 + 4×2 桌面小组件**：实时 TPS / 缓存命中率 / 12 周热力图 / 14 天冰山图 / 24h 作息与模型费用拆解

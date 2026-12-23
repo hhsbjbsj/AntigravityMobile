@@ -56,7 +56,7 @@ class LiveSocket(private val scope: CoroutineScope) {
     val frames: SharedFlow<Bitmap> = _frames.asSharedFlow()
 
     private val _video = MutableSharedFlow<VideoPacket>(
-        extraBufferCapacity = 8,
+        extraBufferCapacity = 32,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
     )
     val video: SharedFlow<VideoPacket> = _video.asSharedFlow()

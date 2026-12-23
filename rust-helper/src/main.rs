@@ -76,7 +76,13 @@ async fn main() {
                 hub.monitors.clone(),
                 hub.active_monitor.clone(),
                 capture::CaptureOpts::default(),
-                hub.h264.clone(),
+                capture::StreamSettings {
+                    h264: hub.h264.clone(),
+                    target_fps: hub.target_fps.clone(),
+                    target_bitrate_kbps: hub.target_bitrate_kbps.clone(),
+                    target_max_w: hub.target_max_w.clone(),
+                    force_keyframe: hub.force_keyframe.clone(),
+                },
             );
         }
         Err(e) => log::error!("no display to capture: {e} (frames disabled)"),

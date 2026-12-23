@@ -30,6 +30,8 @@ pub struct MonitorInfo {
 pub enum InputCommand {
     /// Absolute pointer move to a normalised position on the active monitor.
     Move { x: f64, y: f64 },
+    /// Relative mouse delta in raw pixels (for 3D game camera rotation like Genshin Impact / FPS).
+    RelMove { dx: i32, dy: i32 },
     /// Mouse button down/up at a normalised position. button = left|right|middle.
     Button {
         x: f64,
@@ -37,10 +39,15 @@ pub enum InputCommand {
         button: String,
         down: bool,
     },
+    /// Mouse button down/up at the current cursor position without warping (for 3D games).
+    RelButton {
+        button: String,
+        down: bool,
+    },
     /// Wheel scroll. Positive `dy` scrolls the page down (matches the phone gesture).
     Scroll { x: f64, y: f64, dx: f64, dy: f64 },
-    /// A single key event with active modifiers (the sticky chip row, E1/F1).
-    /// `key` is a logical name: "a", "Enter", "Escape", "F5", "ArrowUp", ...
+    /// A single key event with active modifiers (the sticky chip row, E1/F1, or game overlay).
+    /// `key` is a logical name: "a", "w", "Enter", "Escape", "Space", "Shift", "F5", ...
     Key {
         key: String,
         down: bool,
@@ -55,9 +62,19 @@ pub enum InputCommand {
     },
     /// Type a literal string into the focused OS window (the input field, F1).
     Text { text: String },
-    /// Switch the outbound video codec for the screen stream: "h264" | "jpeg".
+    /// Switch outbound video codec and optional stream tuning: "h264" | "jpeg".
     /// Handled in the WS server (toggles the capture encoder), not the input task.
-    Video { codec: String },
+    Video {
+        codec: String,
+        #[serde(default)]
+        fps: Option<u32>,
+        #[serde(default)]
+        bitrate_kbps: Option<u32>,
+        #[serde(default)]
+        max_w: Option<u32>,
+    },
+    /// Request an immediate H.264 IDR keyframe (on viewer attach or packet drop recovery).
+    Keyframe {},
     /// Switch the active captured monitor by index (0..monitors.len()).
     Monitor { index: usize },
     /// Toggle host anti-sleep / keep-awake (Caffeine) mode.
