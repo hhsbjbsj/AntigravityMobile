@@ -143,7 +143,7 @@ jobs:
 
   build-macos:
     name: Build macOS Portable Bundle
-    runs-on: macos-latest
+    runs-on: macos-14
 
     steps:
       - name: Checkout Code
@@ -229,7 +229,7 @@ jobs:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     needs: [build-android, build-windows, build-macos]
-    if: github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main' && needs.build-android.result == 'success' && needs.build-windows.result == 'success'
 
     steps:
       - name: Download All Build Artifacts
@@ -258,8 +258,9 @@ jobs:
           - 🤖 **模型切换 + GPT 风格推理强度滑块**：对话输入框上方一键调节 Gemini / Claude / Orchestrator 模型及 4 档推理深度（低 / 中 / 高 / 超高）
           - 📖 **ChatGPT 级原生排版**：全新 Compose 富文本渲染引擎，清晰段落留白、列表悬挂缩进、行内代码高亮与一键复制代码块
           - 📊 **Antigrative 用量仪表盘 + 4×2 桌面小组件**：实时 TPS / 缓存命中率 / 12 周热力图 / 14 天冰山图 / 24h 作息与模型费用拆解
-          - 🖥️ **全平台双屏远程控屏**：支持 Windows（DXGI + Win32 原生拖拽 + UAC 高权限窗口控制）与 macOS（CoreGraphics Retina 精准坐标 + 辅助功能控屏）
-          - 🔔 **可交互通知与 Android 16 实况胶囊** · **局域网 1 键发现 + 扫码秒连 + 多主机切换 + 会话内 Diff 抽屉**
+          - 🖥️ **全平台双屏远程控屏**：支持 Windows（DXGI + Win32 原生拖拽 + UAC 高权限窗口控制）与 macOS（Apple 原生 GPU ScreenCaptureKit 录屏 + 纯 CoreGraphics 丝滑控屏）
+          - ⚡ **极速自愈重连 + 双网无感切换**：系统级监听 Wi-Fi / 5G / Tailscale VPN 变化秒重连，断网自动在局域网与 Tailscale 间并行探活切换，服务端 15 秒心跳清理僵死连接
+          - 🔔 **可交互通知与 Android 16 实况胶囊** · **实时步骤清单与定时倒计时** · **局域网 1 键发现 + 扫码秒连 + 多主机切换 + 会话内 Diff 抽屉**
           EOF
           )
 
