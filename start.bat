@@ -72,6 +72,15 @@ echo [2/3] 正在清理旧的端口 5000 服务进程...
 taskkill /F /IM desktop-helper.exe >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
 
+REM --- Auto hot-swap staged desktop-helper.new.exe if present
+if exist "%~dp0rust-helper\target\release\desktop-helper.new.exe" (
+    timeout /t 1 /nobreak >nul
+    move /Y "%~dp0rust-helper\target\release\desktop-helper.new.exe" "%~dp0rust-helper\target\release\desktop-helper.exe" >nul 2>&1
+    if not exist "%~dp0rust-helper\target\release\desktop-helper.new.exe" (
+        echo [更新] 已自动热更新至最新版 v2.1.0 显卡硬编桌面引擎！
+    )
+)
+
 REM --- Start desktop-helper + bridge
 echo [3/3] 正在启动 Antigravity 移动桥接服务...
 echo 请保持此窗口开启（可最小化），下方将显示局域网与 Tailscale 连接地址。
