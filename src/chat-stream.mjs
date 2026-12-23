@@ -1259,7 +1259,16 @@ export async function startChatStream(updateCallback, pollMs = 2000) {
                         const hash = hashString(JSON.stringify({
                             c: model.conversationId,
                             n: model.messages.length,
-                            m: model.messages.slice(-4).map(x => [x.role, (x.text || '').length, x.worked, x.working, (x.actions || []).length]),
+                            m: model.messages.slice(-4).map(x => [
+                                x.role,
+                                (x.text || '').length,
+                                x.worked,
+                                x.working,
+                                x.focus || '',
+                                (x.steps || []).map(s => `${s.status}:${s.title}`).join('|'),
+                                x.timer?.endAtMs || 0,
+                                (x.actions || []).length,
+                            ]),
                             p: model.prompt?.question || '',
                             a: model.artifact?.title || ''
                         }));

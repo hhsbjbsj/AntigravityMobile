@@ -30,14 +30,19 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -67,7 +72,9 @@ import de.xyourp.antigravitymobile.net.ActionButton
 import de.xyourp.antigravitymobile.net.Artifact
 import de.xyourp.antigravitymobile.net.AskPrompt
 import de.xyourp.antigravitymobile.net.DashboardResponse
+import de.xyourp.antigravitymobile.net.StepPlanItem
 import de.xyourp.antigravitymobile.net.StructuredMessage
+import de.xyourp.antigravitymobile.net.TimerInfo
 import de.xyourp.antigravitymobile.ui.components.EmptyState
 import de.xyourp.antigravitymobile.ui.effortAccentColor
 import de.xyourp.antigravitymobile.ui.effortLevelIndex
@@ -321,7 +328,14 @@ private fun ChatBody(
 
     // Only auto-scroll to the bottom when switching conversations, on initial load,
     // or when the user is already near the bottom — never yank them away while reading earlier messages!
-    LaunchedEffect(state.chat.conversationId, msgs.size, msgs.lastOrNull()?.text, state.chat.prompt) {
+    LaunchedEffect(
+        state.chat.conversationId,
+        msgs.size,
+        msgs.lastOrNull()?.text,
+        msgs.lastOrNull()?.steps,
+        msgs.lastOrNull()?.timer,
+        state.chat.prompt,
+    ) {
         val total = listState.layoutInfo.totalItemsCount
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         val convChanged = state.chat.conversationId != lastConvId
@@ -405,11 +419,15 @@ private fun UserBubble(text: String) {
 @Composable
 private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (String, String) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (msg.worked.isNotBlank() || msg.activity.isNotEmpty()) {
+        if (msg.worked.isNotBlank() || msg.activity.isNotEmpty() || msg.steps.isNotEmpty() || (msg.working && msg.focus.isNotBlank())) {
             WorkedPill(msg, hideCot)
+        }
+        if (msg.steps.isNotEmpty()) {
+            StepsChecklistCard(msg.steps)
         }
         if (msg.text.isNotBlank()) RichMessageView(msg.text)
         msg.changes?.let { ChangesRow(it.summary, it.add, it.del) }
+        msg.timer?.let { LiveTimerBanner(it) }
         if (msg.actions.isNotEmpty()) ActionBar(msg.actions, onAction)
     }
 }
@@ -418,6 +436,7 @@ private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (St
 private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
     var expanded by remember(hideCot) { mutableStateOf(!hideCot) }
     val hasSteps = msg.activity.isNotEmpty()
+    val doneCount = msg.steps.count { it.status == "done" }
     Surface(
         onClick = { if (hasSteps) expanded = !expanded },
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -435,13 +454,36 @@ private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
                     Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                 }
                 Spacer(Modifier.width(8.dp))
+                val label = when {
+                    msg.working && msg.focus.isNotBlank() -> msg.focus
+                    msg.worked.isNotBlank() -> msg.worked
+                    msg.working -> "处理中…"
+                    else -> "已完成"
+                }
                 Text(
-                    msg.worked.ifBlank { if (msg.working) "处理中…" else "已完成" },
+                    label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (msg.steps.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    ) {
+                        Text(
+                            "$doneCount/${msg.steps.size} 步骤",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 if (hasSteps) {
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                         contentDescription = if (expanded) "收起步骤" else "展开步骤",
@@ -476,6 +518,129 @@ private fun WorkedPill(msg: StructuredMessage, hideCot: Boolean) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepsChecklistCard(steps: List<StepPlanItem>) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            steps.forEach { step ->
+                val isInProgress = step.status == "in_progress"
+                val isDone = step.status == "done"
+                val isFailed = step.status == "failed"
+                val isSkipped = step.status == "skipped"
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    Box(Modifier.padding(top = 2.dp)) {
+                        when {
+                            isInProgress -> CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            isDone -> Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = "已完成",
+                                tint = AcceptGreen,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            isFailed -> Icon(
+                                Icons.Filled.Cancel,
+                                contentDescription = "失败",
+                                tint = RejectRed,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            isSkipped -> Icon(
+                                Icons.Filled.RemoveCircleOutline,
+                                contentDescription = "已跳过",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            else -> Icon(
+                                Icons.Filled.RadioButtonUnchecked,
+                                contentDescription = "待处理",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = step.title,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = if (isInProgress) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = when {
+                            isInProgress -> MaterialTheme.colorScheme.onSurface
+                            isFailed -> RejectRed
+                            isDone -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTimerBanner(timer: TimerInfo) {
+    var nowMs by remember(timer.endAtMs) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(timer.endAtMs) {
+        while (System.currentTimeMillis() < timer.endAtMs) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+        nowMs = System.currentTimeMillis()
+    }
+    val remainingSec = ((timer.endAtMs - nowMs) / 1000L).toInt()
+    if (remainingSec <= 0) return
+
+    fun fmtDuration(sec: Int): String {
+        val m = sec / 60
+        val s = sec % 60
+        return when {
+            m > 0 && s > 0 -> "${m}分${s}秒"
+            m > 0 -> "${m}分钟"
+            else -> "${s}秒"
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Filled.HourglassTop,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "等待 ${fmtDuration(timer.durationSec)} 定时任务，剩余 ${fmtDuration(remainingSec)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
         }
     }
 }

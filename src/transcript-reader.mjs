@@ -339,17 +339,62 @@ export function readTranscriptById(conversationId) {
     let firstUserText = '';
     let currentAgent = null;
 
-    const flushAgent = () => {
+    const unquoteStr = (v) => {
+        if (typeof v !== 'string') return '';
+        const s = v.trim();
+        if (s.startsWith('"') && s.endsWith('"')) {
+            try { return JSON.parse(s); } catch { return s.slice(1, -1); }
+        }
+        return s;
+    };
+
+    const parseStepsArg = (rawSteps, lineIdx) => {
+        if (Array.isArray(rawSteps)) return rawSteps;
+        if (typeof rawSteps === 'string') {
+            try {
+                const parsed = JSON.parse(rawSteps);
+                if (Array.isArray(parsed)) return parsed;
+            } catch {
+                // Might have been truncated in compact transcript; fall back to full line
+                const full = getFullLine(lineIdx);
+                if (Array.isArray(full?.tool_calls)) {
+                    const tcFull = full.tool_calls.find(t => t?.name === 'update_steps');
+                    const fullSteps = tcFull?.args?.steps;
+                    if (Array.isArray(fullSteps)) return fullSteps;
+                    if (typeof fullSteps === 'string') {
+                        try {
+                            const p2 = JSON.parse(fullSteps);
+                            if (Array.isArray(p2)) return p2;
+                        } catch { /* ignore */ }
+                    }
+                }
+            }
+        }
+        return null;
+    };
+
+    const flushAgent = (isFinalTurn = false) => {
         if (!currentAgent) return;
         const textHtml = currentAgent.proseParts.map(markdownToHtml).filter(Boolean).join('\n');
         const stepCount = currentAgent.activity.length;
-        const worked = stepCount > 0 ? `已执行 ${stepCount} 个步骤` : (currentAgent.hasThinking ? '已思考' : '');
-        if (textHtml || stepCount > 0) {
+        const worked = stepCount > 0
+            ? `已执行 ${stepCount} 个步骤`
+            : (currentAgent.steps.length > 0 ? '任务进度' : (currentAgent.hasThinking ? '已思考' : ''));
+        // Only expose live timer / working state on the latest turn
+        const activeTimer = isFinalTurn && currentAgent.timer && currentAgent.timer.endAtMs > Date.now()
+            ? currentAgent.timer
+            : null;
+        const isWorking = isFinalTurn && currentAgent.lastWasToolCall && !activeTimer;
+
+        if (textHtml || stepCount > 0 || currentAgent.steps.length > 0 || activeTimer || isWorking) {
             messages.push({
                 role: 'agent',
-                working: false,
+                working: isWorking,
                 worked,
                 activity: currentAgent.activity.slice(-30),
+                steps: currentAgent.steps,
+                focus: isFinalTurn ? currentAgent.focus : '',
+                timer: activeTimer,
                 text: textHtml,
                 changes: null,
                 actions: [],
@@ -365,7 +410,7 @@ export function readTranscriptById(conversationId) {
         try { entry = JSON.parse(line); } catch { continue; }
 
         if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
-            flushAgent();
+            flushAgent(false);
             let content = entry.content;
             if (Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')) {
                 const full = getFullLine(i);
@@ -379,15 +424,67 @@ export function readTranscriptById(conversationId) {
             continue;
         }
 
+        // System wakeup (e.g. timer fired or background task completed) clears previous waiting timer
+        if (entry.source === 'SYSTEM' && currentAgent) {
+            currentAgent.timer = null;
+            continue;
+        }
+
         if (entry.type === 'PLANNER_RESPONSE' && entry.source === 'MODEL') {
             if (entry.model) latestModel = formatModelId(entry.model);
             if (!currentAgent) {
-                currentAgent = { proseParts: [], activity: [], seenSteps: new Set(), hasThinking: false };
+                currentAgent = {
+                    proseParts: [],
+                    activity: [],
+                    seenSteps: new Set(),
+                    steps: [],
+                    focus: '',
+                    timer: null,
+                    hasThinking: false,
+                    lastWasToolCall: false,
+                };
             }
             if (entry.thinking) currentAgent.hasThinking = true;
 
-            if (Array.isArray(entry.tool_calls)) {
+            const hasTools = Array.isArray(entry.tool_calls) && entry.tool_calls.length > 0;
+            currentAgent.lastWasToolCall = hasTools;
+
+            if (hasTools) {
                 for (const tc of entry.tool_calls) {
+                    const tcName = tc?.name || '';
+                    if (tcName === 'update_steps') {
+                        const parsedSteps = parseStepsArg(tc?.args?.steps, i);
+                        if (parsedSteps && parsedSteps.length > 0) {
+                            currentAgent.steps = parsedSteps
+                                .filter(s => s && typeof s.title === 'string' && s.title.trim())
+                                .map(s => ({
+                                    title: s.title.trim(),
+                                    status: String(s.status || 'pending').trim().toLowerCase(),
+                                }));
+                        }
+                        continue;
+                    }
+                    if (tcName === 'update_focus') {
+                        const f = unquoteStr(tc?.args?.focus || '');
+                        if (f) currentAgent.focus = f;
+                        continue;
+                    }
+                    if (tcName === 'schedule') {
+                        const durSec = parseInt(unquoteStr(String(tc?.args?.DurationSeconds || '')), 10);
+                        const createdMs = Date.parse(entry.created_at || entry.timestamp || '');
+                        if (durSec > 0 && Number.isFinite(createdMs)) {
+                            currentAgent.timer = {
+                                durationSec: durSec,
+                                endAtMs: createdMs + durSec * 1000,
+                            };
+                        }
+                        continue;
+                    }
+                    if (tcName === 'manage_task') {
+                        const act = unquoteStr(tc?.args?.Action || '').toLowerCase();
+                        if (act === 'kill') currentAgent.timer = null;
+                        continue;
+                    }
                     const step = summarizeToolCall(tc);
                     if (step && !currentAgent.seenSteps.has(step.text)) {
                         currentAgent.seenSteps.add(step.text);
@@ -403,11 +500,15 @@ export function readTranscriptById(conversationId) {
                     if (full?.content) content = full.content;
                 }
                 const trimmed = String(content).trim();
-                if (trimmed) currentAgent.proseParts.push(trimmed);
+                if (trimmed) {
+                    currentAgent.proseParts.push(trimmed);
+                    // A visible text reply without tool calls means the turn yielded to the user (or timer)
+                    if (!hasTools) currentAgent.lastWasToolCall = false;
+                }
             }
         }
     }
-    flushAgent();
+    flushAgent(true);
 
     // Derive clean title
     let title = firstUserText.replace(/\s+/g, ' ').trim().slice(0, 60);

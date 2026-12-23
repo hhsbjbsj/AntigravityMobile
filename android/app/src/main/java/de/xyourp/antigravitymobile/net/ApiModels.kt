@@ -249,6 +249,12 @@ data class GitActionResponse(
 data class ActivityStep(val kind: String = "step", val text: String = "")
 
 @Serializable
+data class StepPlanItem(val title: String = "", val status: String = "pending")
+
+@Serializable
+data class TimerInfo(val durationSec: Int = 0, val endAtMs: Long = 0L)
+
+@Serializable
 data class ActionButton(val label: String = "", val xpath: String = "", val kind: String = "")
 
 @Serializable
@@ -260,6 +266,9 @@ data class StructuredMessage(
     val text: String = "",                 // whitelisted HTML for agent prose
     val working: Boolean = false,
     val worked: String = "",
+    val focus: String = "",
+    val steps: List<StepPlanItem> = emptyList(),
+    val timer: TimerInfo? = null,
     val activity: List<ActivityStep> = emptyList(),
     val changes: ChangeSummary? = null,
     val actions: List<ActionButton> = emptyList(),
