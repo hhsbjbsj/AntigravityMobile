@@ -2501,6 +2501,7 @@ app.get('/api/screen/monitors', (req, res) => {
         connected: HelperBridge.isConnected(),
         elevated: HelperBridge.isElevated(),
         keepAwake: HelperBridge.isKeepAwake(),
+        cursorFree: HelperBridge.isCursorFree(),
         helperVersion: HelperBridge.getHelperVersion(),
         encoder: HelperBridge.getEncoderName(),
         authorized: Pairing.isAuthorized(req.get('x-device-token')),
@@ -3442,6 +3443,9 @@ HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {
         elevated: Boolean(elevated),
         monitors: monitors || [],
     });
+});
+HelperBridge.helperEvents.on('cursor_mode', ({ free }) => {
+    broadcast('cursor_mode', { free: Boolean(free) });
 });
 // Fallback: broadcast live CDP screencast frames (tagged 0x4A 'J') when desktop-helper is offline
 CDP.screenEvents.on('frame', (b64) => {

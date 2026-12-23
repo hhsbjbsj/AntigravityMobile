@@ -9,7 +9,10 @@ import de.xyourp.antigravitymobile.net.MonitorInfo
 import de.xyourp.antigravitymobile.net.UdpVideoReceiver
 import de.xyourp.antigravitymobile.net.VideoPacket
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -95,6 +98,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _activeEncoder = MutableStateFlow<String?>(null)
     val activeEncoder: StateFlow<String?> = _activeEncoder.asStateFlow()
 
+    /** True when the PC OS cursor is visible & unlocked (e.g. Genshin Map/Menu); false when hidden/locked in 3D camera mode. */
+    private val _cursorFree = MutableStateFlow(false)
+    val cursorFree: StateFlow<Boolean> = _cursorFree.asStateFlow()
+
     @Volatile private var lastAuthWarnMs: Long = 0L
 
     private val _active = MutableStateFlow(false)
@@ -121,6 +128,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.events.onEach { msg ->
             when (msg.event) {
                 "monitors_changed" -> loadMonitors()
+                "cursor_mode" -> {
+                    val free = runCatching {
+                        msg.data?.jsonObject?.get("free")?.jsonPrimitive?.booleanOrNull
+                    }.getOrNull()
+                    if (free != null) _cursorFree.value = free
+                }
                 "input_rejected" -> {
                     _inputAuthorized.value = false
                     val now = android.os.SystemClock.uptimeMillis()
@@ -282,6 +295,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 _helperConnected.value = resp.connected
                 _helperVersion.value = resp.helperVersion
                 _activeEncoder.value = resp.encoder
+                if (resp.cursorFree != null) _cursorFree.value = resp.cursorFree
                 if (resp.platform != null) {
                     _hostPlatform.value = resp.platform
                 }

@@ -109,4 +109,7 @@ pub enum HelperEvent {
         #[serde(default)]
         encoder: Option<String>,
     },
+    /// Emitted within 60ms whenever the OS cursor transitions between hidden/locked
+    /// (3D game camera mode, `free = false`) and visible/unlocked (Map/Menu/UI, `free = true`).
+    CursorMode { free: bool },
 }

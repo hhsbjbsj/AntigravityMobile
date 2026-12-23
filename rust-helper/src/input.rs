@@ -40,6 +40,19 @@ pub fn is_elevated() -> bool {
     }
 }
 
+/// Returns true when the OS cursor is visible and NOT confined to a tiny 3D-camera lock rect
+/// (e.g. Genshin Impact Map / Inventory / Menu / Desktop), and false when hidden/locked in 3D camera mode.
+pub fn is_cursor_free() -> bool {
+    #[cfg(windows)]
+    {
+        win_mouse::is_cursor_free()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// On macOS, trigger the native system Accessibility prompt if not yet trusted so
 /// Terminal / `desktop-helper` is automatically registered in System Settings ->
 /// Privacy & Security -> Accessibility.
@@ -520,6 +533,57 @@ mod win_mouse {
         fn GetSystemMetrics(n_index: i32) -> i32;
         fn SendInput(c_inputs: u32, p_inputs: *const INPUT, cb_size: i32) -> u32;
         fn SetCursorPos(x: i32, y: i32) -> i32;
+        fn GetCursorInfo(pci: *mut CURSORINFO) -> i32;
+        fn GetClipCursor(lp_rect: *mut RECT) -> i32;
+    }
+
+    #[repr(C)]
+    struct POINT {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    struct CURSORINFO {
+        cb_size: u32,
+        flags: u32,
+        h_cursor: isize,
+        pt_screen_pos: POINT,
+    }
+
+    #[repr(C)]
+    struct RECT {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    pub fn is_cursor_free() -> bool {
+        const CURSOR_SHOWING: u32 = 0x0000_0001;
+        unsafe {
+            let mut ci = CURSORINFO {
+                cb_size: size_of::<CURSORINFO>() as u32,
+                flags: 0,
+                h_cursor: 0,
+                pt_screen_pos: POINT { x: 0, y: 0 },
+            };
+            if GetCursorInfo(&mut ci) == 0 {
+                return false;
+            }
+            if (ci.flags & CURSOR_SHOWING) == 0 || ci.h_cursor == 0 {
+                return false;
+            }
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClipCursor(&mut rc) != 0 {
+                let w = rc.right - rc.left;
+                let h = rc.bottom - rc.top;
+                if w <= 8 || h <= 8 {
+                    return false;
+                }
+            }
+            true
+        }
     }
 
     #[link(name = "kernel32")]

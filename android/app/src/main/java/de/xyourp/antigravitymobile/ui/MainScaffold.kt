@@ -110,6 +110,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val helperElevated by screenVm.helperElevated.collectAsStateWithLifecycle()
     val helperVersion by screenVm.helperVersion.collectAsStateWithLifecycle()
     val activeEncoder by screenVm.activeEncoder.collectAsStateWithLifecycle()
+    val cursorFree by screenVm.cursorFree.collectAsStateWithLifecycle()
     val inputAuthorized by screenVm.inputAuthorized.collectAsStateWithLifecycle()
     val hostPlatform by screenVm.hostPlatform.collectAsStateWithLifecycle()
     val savedHosts by repo.savedHosts.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -300,6 +301,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     helperElevated = helperElevated,
                     helperVersion = helperVersion,
                     activeEncoder = activeEncoder,
+                    cursorFree = cursorFree,
                     inputAuthorized = inputAuthorized,
                     hostPlatform = hostPlatform,
                     isFullscreen = screenFullscreen,

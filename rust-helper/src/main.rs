@@ -146,6 +146,26 @@ async fn main() {
     // Direct Rust -> Android UDP H.264 streamer (port 5002, zero TCP HoL blocking!).
     udp_stream::spawn(hub.frames_tx.subscribe());
 
+    // On Windows, poll OS cursor visibility/clip state every 60ms (~0% CPU) so the phone
+    // automatically knows when a 3D game opens its Map/Menu (cursor free -> 1-finger map drag!)
+    // vs returns to 3D open-world camera (cursor hidden/locked -> 1-finger 3D camera swipe!).
+    #[cfg(windows)]
+    {
+        let events_tx = hub.events_tx.clone();
+        tokio::spawn(async move {
+            let mut prev = input::is_cursor_free();
+            let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: prev });
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                let now = input::is_cursor_free();
+                if now != prev {
+                    prev = now;
+                    let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: now });
+                }
+            }
+        });
+    }
+
     // Serve the localhost WS until killed.
     if let Err(e) = server::run(addr, hub).await {
         log::error!("WS server failed: {e}");

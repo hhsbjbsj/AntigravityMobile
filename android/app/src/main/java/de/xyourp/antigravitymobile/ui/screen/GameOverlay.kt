@@ -84,6 +84,8 @@ private fun parseAccent(hex: String): Color = runCatching {
 fun GameOverlay(
     profile: GameOverlayProfile,
     editing: Boolean,
+    autoMapDrag: Boolean = false,
+    contentAspect: Float = 16f / 9f,
     onProfileChange: (GameOverlayProfile) -> Unit,
     onFinishEditing: () -> Unit,
     onKeyHold: (key: String, down: Boolean) -> Unit,
@@ -98,6 +100,8 @@ fun GameOverlay(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val latestProfile by rememberUpdatedState(profile)
+    val latestAutoMapDrag by rememberUpdatedState(autoMapDrag)
+    val latestAspect by rememberUpdatedState(contentAspect.coerceIn(0.5f, 3.0f))
     val latestOnKeyHold by rememberUpdatedState(onKeyHold)
     val latestOnRelMove by rememberUpdatedState(onRelMove)
     val latestOnRelButton by rememberUpdatedState(onRelButton)
@@ -315,8 +319,20 @@ fun GameOverlay(
                         var camCarryY = 0f
                         var scrollAccum = 0f
 
-                        fun normX(px: Float): Float = (px / widthPx).coerceIn(0f, 1f)
-                        fun normY(px: Float): Float = (px / heightPx).coerceIn(0f, 1f)
+                        // Map touch coordinates accurately onto the centered 16:9 video area
+                        // (so 20:9 phone pillarboxes never shift map/waypoint taps!).
+                        fun normX(px: Float): Float {
+                            val asp = latestAspect
+                            val fitW = if (widthPx / heightPx > asp) heightPx * asp else widthPx
+                            val bx = (widthPx - fitW) / 2f
+                            return ((px - bx) / fitW).coerceIn(0f, 1f)
+                        }
+                        fun normY(px: Float): Float {
+                            val asp = latestAspect
+                            val fitH = if (widthPx / heightPx > asp) heightPx else widthPx / asp
+                            val by = (heightPx - fitH) / 2f
+                            return ((px - by) / fitH).coerceIn(0f, 1f)
+                        }
 
                         fun updateJoystick(pos: Offset) {
                             val d = pos - joyCenter
@@ -445,11 +461,23 @@ fun GameOverlay(
                                             val delta = pos - camLastPos
                                             camLastPos = pos
                                             val distFromStart = (pos - camStartPos).getDistance()
-                                            // Zero-button gesture design:
-                                            // - Instant swipe (>10px within 220ms) -> 3D camera rotation (RelMove)
-                                            // - Brief hold (>=220ms, tolerant of tiny finger jitter) + drag -> hold left button & drag map/UI!
+                                            // Zero-button automatic gesture engine (backed by Win32 GetCursorInfo!):
+                                            // - When OS cursor is visible & unlocked (Genshin Map / Inventory / Menu):
+                                            //   instant 1-finger drag holds left mouse button -> drags map like mobile Genshin!
+                                            // - When OS cursor is hidden & locked (3D Open World):
+                                            //   instant 1-finger swipe rotates 3D camera (RelMove)!
+                                            //   (brief >=220ms hold + drag still works as fallback left-drag)
                                             val heldMs = change.uptimeMillis - camStartMs
-                                            if (!camMoved && !camDragActive) {
+                                            if (latestAutoMapDrag) {
+                                                if (!camDragActive && distFromStart > 5f) {
+                                                    camDragActive = true
+                                                    camMoved = true
+                                                    latestOnMouseAbs("mousePressed", normX(camStartPos.x), normY(camStartPos.y), "left")
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                } else if (camDragActive && delta != Offset.Zero) {
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "left")
+                                                }
+                                            } else if (!camMoved && !camDragActive) {
                                                 if (heldMs >= 220L && distFromStart > 3f) {
                                                     camDragActive = true
                                                     camMoved = true

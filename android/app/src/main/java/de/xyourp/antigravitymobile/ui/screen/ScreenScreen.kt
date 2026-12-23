@@ -122,6 +122,7 @@ fun ScreenScreen(
     helperElevated: Boolean? = null,
     helperVersion: String? = null,
     activeEncoder: String? = null,
+    cursorFree: Boolean = false,
     inputAuthorized: Boolean? = null,
     hostPlatform: String? = null,
     isFullscreen: Boolean,
@@ -851,6 +852,8 @@ fun ScreenScreen(
                 GameOverlay(
                     profile = gameProfile,
                     editing = editingKeymap,
+                    autoMapDrag = cursorFree,
+                    contentAspect = imgAspect,
                     onProfileChange = onGameProfileChange,
                     onFinishEditing = {
                         onGameProfileSave(gameProfile)

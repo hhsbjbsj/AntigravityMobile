@@ -460,6 +460,7 @@ data class MonitorsResponse(
     val connected: Boolean = false,
     val elevated: Boolean? = null,
     val keepAwake: Boolean? = null,
+    val cursorFree: Boolean? = null,
     val helperVersion: String? = null,
     val encoder: String? = null,
     val authorized: Boolean? = null,
