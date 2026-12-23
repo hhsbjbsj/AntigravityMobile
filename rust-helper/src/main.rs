@@ -19,9 +19,26 @@ use server::Hub;
 /// (legacy RUSTDESK_HELPER_PORT still honoured).
 const DEFAULT_PORT: u16 = 47632;
 
+#[cfg(windows)]
+fn boost_process_priority() {
+    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetPriorityClass(h_process: isize, dw_priority_class: u32) -> i32;
+    }
+    unsafe {
+        SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+    }
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    // Boost helper priority so 3D games at 99% CPU/GPU never starve capture or input injection.
+    #[cfg(windows)]
+    boost_process_priority();
 
     // Ensure physical pixel coordinates match DXGI Desktop Duplication across mixed-DPI displays,
     // and on macOS trigger native Screen Recording + Accessibility permission prompts if needed.

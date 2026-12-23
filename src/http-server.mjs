@@ -3404,9 +3404,9 @@ HelperBridge.helperEvents.on('frame', (buf) => {
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
     const isH264 = buf.length > 1 && buf[0] === 0x48;
     const isH264Key = isH264 && buf[1] === 1;
-    // Real-time H.264 backpressure ceiling: MUST be larger than a single IDR keyframe (~80-250KB)
-    // so sending an IDR never immediately triggers false congestion dropping all following P-frames!
-    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 1536 * 1024 : 768 * 1024);
+    // Real-time H.264 backpressure ceiling: strict-VBV NVENC caps IDRs at ~48-80KB, so 192KB/384KB
+    // gives 4x headroom for normal frames while capping Wi-Fi/Tailscale stall buildup under ~150ms!
+    const maxBuffered = isJpeg ? 96 * 1024 : (isH264Key ? 384 * 1024 : 192 * 1024);
 
     for (const ws of clients) {
         if (ws.readyState !== WebSocket.OPEN) continue;

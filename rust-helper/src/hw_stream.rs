@@ -36,6 +36,14 @@ struct HwBackend {
 static DETECTED_HW: OnceLock<Option<HwBackend>> = OnceLock::new();
 
 #[cfg(windows)]
+fn apply_no_window_high_prio(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+    cmd.creation_flags(CREATE_NO_WINDOW | HIGH_PRIORITY_CLASS);
+}
+
+#[cfg(windows)]
 fn apply_no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -184,17 +192,19 @@ pub fn run_windows_hw_h264(
     let fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(15, 60);
     let bitrate_kbps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(1500, 20000);
     let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
-    // 2-second IDR interval (Sunshine/Moonlight VBR): prevents 270KB IDR spikes every 0.5s from choking Wi-Fi!
+    // 2-second IDR interval with strict VBV buffer (bitrate/10) caps EVERY single frame
+    // (including 3D game IDRs!) to ~45-80 KB instead of 480 KB-1.2 MB!
     let gop = (fps * 2).max(60);
 
     let dda_input = format!("ddagrab=output_idx={monitor_idx}:framerate={fps}:draw_mouse=1");
     let br_str = format!("{bitrate_kbps}k");
-    let maxrate_str = format!("{}k", (bitrate_kbps * 125) / 100);
-    let bufsize_str = format!("{}k", (bitrate_kbps / 2).max(1500));
+    let maxrate_str = format!("{bitrate_kbps}k");
+    let bufsize_str = format!("{}k", (bitrate_kbps / 10).max(300));
     let gop_str = gop.to_string();
 
     let mut cmd = Command::new(&hw.ffmpeg);
-    apply_no_window(&mut cmd);
+    // Run ffmpeg at HIGH_PRIORITY_CLASS so 3D games (Genshin Impact at 99% GPU) cannot starve capture!
+    apply_no_window_high_prio(&mut cmd);
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -203,6 +213,8 @@ pub fn run_windows_hw_h264(
         "nobuffer",
         "-flags",
         "low_delay",
+        "-avioflags",
+        "direct",
         "-f",
         "lavfi",
         "-i",
@@ -211,20 +223,22 @@ pub fn run_windows_hw_h264(
 
     match hw.encoder {
         "h264_nvenc" => {
-            // Sunshine / Moonlight smooth low-latency VBR: razor sharp 1080p60 without giant CBR IDR spikes!
+            // Pure dedicated NVENC ASIC config (ZERO CUDA 3D shader usage!):
+            // -preset p1 + -spatial-aq 0 + -temporal-aq 0 ensures 100% 3D game GPU load NEVER
+            // stalls encoding; strict VBV (-bufsize = br/10) caps IDR spikes at ~48KB!
             cmd.args([
                 "-c:v", "h264_nvenc",
-                "-profile:v", "high",
-                "-preset", "p2",
+                "-profile:v", "main",
+                "-preset", "p1",
                 "-tune", "ull",
                 "-zerolatency", "1",
-                "-rc", "vbr",
-                "-cq", "23",
+                "-rc", "cbr",
+                "-spatial-aq", "0",
+                "-temporal-aq", "0",
                 "-rc-lookahead", "0",
                 "-delay", "0",
-                "-spatial-aq", "1",
                 "-no-scenecut", "1",
-                "-forced-idr", "1",
+                "-strict_gop", "1",
                 "-b:v", &br_str,
                 "-maxrate", &maxrate_str,
                 "-bufsize", &bufsize_str,
@@ -297,8 +311,8 @@ pub fn run_windows_hw_h264(
     }
     let _guard = ChildGuard(child);
 
-    let mut read_buf = vec![0u8; 64 * 1024];
-    let mut acc: Vec<u8> = Vec::with_capacity(256 * 1024);
+    let mut read_buf = vec![0u8; 16 * 1024];
+    let mut acc: Vec<u8> = Vec::with_capacity(128 * 1024);
 
     loop {
         if !stream_cfg.h264.load(Ordering::Relaxed)

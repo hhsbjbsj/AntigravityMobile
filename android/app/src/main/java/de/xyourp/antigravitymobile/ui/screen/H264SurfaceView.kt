@@ -18,13 +18,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Moonlight / scrcpy-architecture zero-copy hardware H.264 decoder on Android SurfaceView:
@@ -156,8 +154,9 @@ private class H264DecoderController(
     private val onFpsUpdate: (Int) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val packetQueue = Channel<VideoPacket>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val queuedCount = AtomicInteger(0)
+    // Strict bounded queue (6 frames = 100ms max!): if decoder ever falls >100ms behind live,
+    // collectJob immediately drains stale frames & snaps to the next clean IDR keyframe!
+    private val packetQueue = Channel<VideoPacket>(capacity = 6)
 
     @Volatile private var surface: Surface? = null
     @Volatile private var codec: MediaCodec? = null
@@ -226,26 +225,27 @@ private class H264DecoderController(
         surface = s
         synced = false
         lastCsd = null
-        queuedCount.set(0)
 
         val decoder = buildDecoder(s, w, h) ?: return
         codec = decoder
         onNeedKeyframe()
 
-        // 1. Collector: funnels live H.264 packets into queue; if queue lags behind & a fresh IDR arrives,
-        //    drain stale packets immediately so we snap straight to live time!
+        // 1. Collector: strict 100ms latency cap — if queue ever fills (6 frames), immediately
+        //    flush stale frames and resync on the next IDR so lag NEVER accumulates!
         collectJob = scope.launch {
             videoFlow.collect { pkt ->
-                if (pkt.keyframe && queuedCount.get() >= 3) {
-                    while (packetQueue.tryReceive().isSuccess) {
-                        queuedCount.decrementAndGet()
-                    }
+                if (pkt.keyframe) {
+                    // Fresh IDR arrived: drain any older queued frames so we jump straight to live!
+                    while (packetQueue.tryReceive().isSuccess) { /* drop stale */ }
                 }
-                if (packetQueue.trySend(pkt).isSuccess) {
-                    queuedCount.incrementAndGet()
-                } else {
+                if (!packetQueue.trySend(pkt).isSuccess) {
+                    while (packetQueue.tryReceive().isSuccess) { /* drop stale */ }
                     synced = false
-                    onNeedKeyframe()
+                    if (pkt.keyframe) {
+                        packetQueue.trySend(pkt)
+                    } else {
+                        onNeedKeyframe()
+                    }
                 }
             }
         }
@@ -255,7 +255,6 @@ private class H264DecoderController(
             var lastKeyRequestMs = 0L
             while (isActive) {
                 val pkt = runCatching { packetQueue.receive() }.getOrNull() ?: break
-                queuedCount.decrementAndGet()
                 val dec = codec ?: break
 
                 val au = parseAnnexBAccessUnit(pkt.data, pkt.keyframe)
@@ -293,7 +292,8 @@ private class H264DecoderController(
             }
         }
 
-        // 3. Dedicated OUTPUT thread: renders every decoded frame to SurfaceFlinger with ZERO delay
+        // 3. Dedicated OUTPUT thread (scrcpy/Moonlight skip-to-latest): if multiple decoded frames
+        //    are ready simultaneously, skip older ones (render=false) and render ONLY the newest!
         outputJob = scope.launch {
             val info = MediaCodec.BufferInfo()
             var frameCount = 0
@@ -302,9 +302,19 @@ private class H264DecoderController(
             while (isActive) {
                 val dec = codec ?: break
                 try {
-                    val outIdx = dec.dequeueOutputBuffer(info, 10_000L)
-                    if (outIdx >= 0) {
-                        dec.releaseOutputBuffer(outIdx, true)
+                    var latestIdx = dec.dequeueOutputBuffer(info, 10_000L)
+                    if (latestIdx >= 0) {
+                        // Drain any additional ready frames immediately, skipping stale intermediate ones
+                        while (true) {
+                            val nextIdx = dec.dequeueOutputBuffer(info, 0L)
+                            if (nextIdx >= 0) {
+                                dec.releaseOutputBuffer(latestIdx, false)
+                                latestIdx = nextIdx
+                            } else {
+                                break
+                            }
+                        }
+                        dec.releaseOutputBuffer(latestIdx, true)
                         frameCount++
                         val now = SystemClock.uptimeMillis()
                         if (now - fpsWindowStart >= 1000L) {
@@ -330,7 +340,6 @@ private class H264DecoderController(
         outputJob?.cancel()
         outputJob = null
         while (packetQueue.tryReceive().isSuccess) { /* drain stale packets */ }
-        queuedCount.set(0)
         val dec = codec
         codec = null
         surface = null
