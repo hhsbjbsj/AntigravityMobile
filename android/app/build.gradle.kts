@@ -16,11 +16,20 @@ android {
         applicationId = "de.xyourp.antigravitymobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 31
-        versionName = "1.9.9"
+        versionCode = 32
+        versionName = "1.9.10"
     }
 
     signingConfigs {
+        getByName("debug") {
+            val fixedDebug = file("antigravity-debug.keystore")
+            if (fixedDebug.exists()) {
+                storeFile = fixedDebug
+                storePassword = "android"
+                keyAlias = "antigravitydebug"
+                keyPassword = "android"
+            }
+        }
         create("release") {
             val storeFilePath = project.findProperty("AGM_RELEASE_STORE_FILE") as String?
             if (storeFilePath != null) {

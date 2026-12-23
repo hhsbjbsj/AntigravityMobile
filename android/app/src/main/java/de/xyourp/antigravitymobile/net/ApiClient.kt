@@ -334,6 +334,9 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun selectMonitor(index: Int): MonitorsResponse =
         json.decodeFromString(postRaw("/api/screen/monitor", buildJsonObject { put("index", index) }.toString()))
 
+    suspend fun setKeepAwake(enabled: Boolean): KeepAwakeResponse =
+        json.decodeFromString(postRaw("/api/screen/keep-awake", buildJsonObject { put("enabled", enabled) }.toString()))
+
     suspend fun screenClick(x: Double, y: Double) {
         postRaw("/api/screen/click", buildJsonObject { put("x", x); put("y", y) }.toString())
     }

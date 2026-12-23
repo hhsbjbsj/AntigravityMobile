@@ -459,11 +459,19 @@ data class MonitorInfo(
 data class MonitorsResponse(
     val connected: Boolean = false,
     val elevated: Boolean? = null,
+    val keepAwake: Boolean? = null,
     val authorized: Boolean? = null,
     val platform: String? = null,
     val activeMonitor: Int = 0,
     val monitors: List<MonitorInfo> = emptyList(),
     val success: Boolean = true,
+    val error: String? = null,
+)
+
+@Serializable
+data class KeepAwakeResponse(
+    val success: Boolean = false,
+    val keepAwake: Boolean = true,
     val error: String? = null,
 )
 

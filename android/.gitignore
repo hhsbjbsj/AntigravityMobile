@@ -8,10 +8,13 @@ captures/
 # Local environment (machine-specific SDK path)
 local.properties
 
-# Signing material — DO NOT commit real keystores/credentials
+# Signing material — DO NOT commit private release keystores/credentials
 keystore/
 *.jks
 *.keystore
+# Keep the fixed public community debug keystore so direct GitHub APK updates
+# always share the exact same signature and never require uninstalling.
+!app/antigravity-debug.keystore
 
 # IDE
 .idea/

@@ -57,6 +57,8 @@ data class SettingsUiState(
     val pairError: String? = null,
     val clipboardMessage: String? = null,
     val keepAliveEnabled: Boolean = false,
+    val hostKeepAwake: Boolean = true,
+    val hostKeepAwakeAvailable: Boolean = false,
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val discovering: Boolean = false,
     val updateState: UpdateUiState = UpdateUiState.Idle,
@@ -87,6 +89,15 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 keepAliveEnabled = keepAlive,
                 loaded = true,
             )
+            // Query live host keep-awake (anti-sleep) status if bridge is reachable
+            runCatching { repo.api.screenMonitors() }.onSuccess { resp ->
+                if (resp.connected) {
+                    _state.value = _state.value.copy(
+                        hostKeepAwake = resp.keepAwake ?: true,
+                        hostKeepAwakeAvailable = true,
+                    )
+                }
+            }
         }
     }
 
@@ -129,6 +140,18 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
             de.xyourp.antigravitymobile.AgentKeepAliveService.start(context)
         } else {
             de.xyourp.antigravitymobile.AgentKeepAliveService.stop(context)
+        }
+    }
+
+    fun setHostKeepAwake(enabled: Boolean) {
+        _state.value = _state.value.copy(hostKeepAwake = enabled)
+        viewModelScope.launch {
+            val res = runCatching { repo.api.setKeepAwake(enabled) }.getOrNull()
+            if (res == null || !res.success) {
+                _state.value = _state.value.copy(hostKeepAwake = !enabled)
+            } else {
+                _state.value = _state.value.copy(hostKeepAwake = res.keepAwake, hostKeepAwakeAvailable = true)
+            }
         }
     }
 

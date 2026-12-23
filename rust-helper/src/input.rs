@@ -304,7 +304,7 @@ mod mac_input {
                         self.post_unicode_key(chunk, 0);
                     }
                 }
-                InputCommand::Video { .. } | InputCommand::Monitor { .. } => {}
+                InputCommand::Video { .. } | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
             }
         }
 
@@ -798,7 +798,7 @@ fn dispatch(
         InputCommand::Text { text } => {
             enigo.text(text).map_err(|e| e.to_string())?;
         }
-        InputCommand::Video { .. } | InputCommand::Monitor { .. } => {}
+        InputCommand::Video { .. } | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
     }
     Ok(())
 }

@@ -52,6 +52,7 @@ impl Hub {
             monitors: mon_list,
             pairing_code: None,
             elevated: crate::input::is_elevated(),
+            keep_awake: crate::power::is_enabled(),
         }
     }
 }
@@ -125,6 +126,10 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                                 hub.active_monitor.store(clamped, Ordering::Relaxed);
                                 log::info!("active monitor requested: #{clamped} (of {count})");
                             }
+                        }
+                        Ok(InputCommand::KeepAwake { enabled }) => {
+                            crate::power::set_enabled(enabled);
+                            let _ = hub.events_tx.send(hub.current_hello());
                         }
                         Ok(cmd) => { let _ = hub.input_tx.send(cmd); }
                         Err(e) => log::warn!("bad input command: {e}: {txt}"),

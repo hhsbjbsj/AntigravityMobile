@@ -467,6 +467,7 @@ fn run_once(
         monitors: mon_list,
         pairing_code: None,
         elevated: crate::input::is_elevated(),
+        keep_awake: crate::power::is_enabled(),
     });
 
     let mut enc: Option<H264> = None;
@@ -570,6 +571,7 @@ fn run_once(
         monitors: mon_list,
         pairing_code: None,
         elevated: crate::input::is_elevated(),
+        keep_awake: crate::power::is_enabled(),
     });
 
     let factor = downsample_factor(w as u32, h as u32, opts.max_w, opts.max_h);

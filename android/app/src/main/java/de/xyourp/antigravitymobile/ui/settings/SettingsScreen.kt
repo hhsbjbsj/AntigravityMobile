@@ -294,6 +294,34 @@ fun SettingsScreen(
                 )
             }
 
+            Spacer(Modifier.height(18.dp))
+
+            // Host PC/Mac anti-sleep & anti-display-lock toggle (Caffeine mode)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("电脑防休眠 / 防锁屏断连（挂机模式）", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (state.hostKeepAwakeAvailable) {
+                            "开启后自动阻止 Windows / Mac 休眠和息屏锁屏，防止挂机跑 AI 时远程画面黑屏或 Tailscale 断连。"
+                        } else {
+                            "连接电脑并启动桌面助手后自动生效（默认开启），防止自动休眠或息屏锁屏导致断连。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.hostKeepAwake,
+                    enabled = state.hostKeepAwakeAvailable,
+                    onCheckedChange = { vm.setHostKeepAwake(it) },
+                )
+            }
+
             Spacer(Modifier.height(24.dp))
 
             // Clipboard sync (moved here from the top-bar overflow menu).

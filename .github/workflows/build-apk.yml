@@ -40,12 +40,6 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;35.0.0" || true
 
-      - name: Restore Persistent Debug Keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
@@ -143,7 +137,7 @@ jobs:
 
   build-macos:
     name: Build macOS Portable Bundle
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout Code
@@ -260,6 +254,8 @@ jobs:
           - 📊 **Antigrative 用量仪表盘 + 4×2 桌面小组件**：实时 TPS / 缓存命中率 / 12 周热力图 / 14 天冰山图 / 24h 作息与模型费用拆解
           - 🖥️ **全平台双屏远程控屏**：支持 Windows（DXGI + Win32 原生拖拽 + UAC 高权限窗口控制）与 macOS（Apple 原生 GPU ScreenCaptureKit 录屏 + 纯 CoreGraphics 丝滑控屏）
           - ⚡ **极速自愈重连 + 双网无感切换**：系统级监听 Wi-Fi / 5G / Tailscale VPN 变化秒重连，断网自动在局域网与 Tailscale 间并行探活切换，服务端 15 秒心跳清理僵死连接
+          - ☕ **Win + Mac 双系统防休眠防锁屏挂机**：桌面引擎自动保持系统与屏幕唤醒（可在手机设置中一键开关），挂机跑 AI 不再因休眠/锁屏黑屏断连
+          - 🔑 **永久固定应用签名**：内置固定签名密钥，从此版本起 GitHub 手动下载与应用内检查更新均可直接覆盖安装，不再提示签名冲突
           - 🔔 **可交互通知与 Android 16 实况胶囊** · **实时步骤清单与定时倒计时** · **局域网 1 键发现 + 扫码秒连 + 多主机切换 + 会话内 Diff 抽屉**
           EOF
           )

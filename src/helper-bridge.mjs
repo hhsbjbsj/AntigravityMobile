@@ -31,6 +31,7 @@ let geometry = { width: 0, height: 0, monitor: 0 };
 let monitors = [];
 let pairingCode = null;
 let elevated = false;
+let keepAwake = true;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
 
 // Outbound queue for keystroke/text commands that arrive while the helper WS is
@@ -85,8 +86,9 @@ function connect() {
                     }
                     pairingCode = msg.pairing_code ?? null;
                     elevated = Boolean(msg.elevated);
-                    helperEvents.emit('hello', { geometry, monitors, pairingCode, elevated });
-                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1}, elevated=${elevated})`);
+                    if (typeof msg.keep_awake === 'boolean') keepAwake = msg.keep_awake;
+                    helperEvents.emit('hello', { geometry, monitors, pairingCode, elevated, keepAwake });
+                    console.log(`🖥️  Helper capture ${geometry.width}x${geometry.height} (monitor #${geometry.monitor}, total ${monitors.length || 1}, elevated=${elevated}, keepAwake=${keepAwake})`);
                 }
             } catch (e) { /* ignore malformed control msg */ }
         }
@@ -154,8 +156,16 @@ export function selectMonitor(index) {
     return ok;
 }
 
+export function setKeepAwake(enabled) {
+    const on = Boolean(enabled);
+    const ok = sendInput({ type: 'keep_awake', enabled: on });
+    if (ok) keepAwake = on;
+    return ok;
+}
+
 export function isConnected() { return connected; }
 export function isElevated() { return elevated; }
+export function isKeepAwake() { return keepAwake; }
 export function getGeometry() { return geometry; }
 export function getMonitors() { return monitors; }
 export function getPairingCode() { return pairingCode; }

@@ -4,6 +4,7 @@ mod antigravity;
 mod capture;
 mod h264;
 mod input;
+mod power;
 mod protocol;
 mod server;
 mod supervisor;
@@ -25,6 +26,8 @@ async fn main() {
     // and on macOS trigger native Screen Recording + Accessibility permission prompts if needed.
     capture::enable_dpi_awareness();
     input::prompt_permissions_if_needed();
+    // Prevent Windows/macOS from automatically sleeping or locking the screen while remote-controlling.
+    power::spawn();
 
     let port: u16 = std::env::var("HELPER_PORT")
         .or_else(|_| std::env::var("RUSTDESK_HELPER_PORT"))

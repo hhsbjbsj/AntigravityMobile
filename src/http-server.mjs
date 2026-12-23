@@ -2500,6 +2500,7 @@ app.get('/api/screen/monitors', (req, res) => {
     res.json({
         connected: HelperBridge.isConnected(),
         elevated: HelperBridge.isElevated(),
+        keepAwake: HelperBridge.isKeepAwake(),
         authorized: Pairing.isAuthorized(req.get('x-device-token')),
         platform: process.platform,
         activeMonitor: geom?.monitor ?? 0,
@@ -2520,6 +2521,16 @@ app.post('/api/screen/monitor', (req, res) => {
         if (!ok) return res.status(503).json({ success: false, error: '桌面助手未连接' });
         const list = HelperBridge.getMonitors();
         res.json({ success: true, elevated: HelperBridge.isElevated(), activeMonitor: index, monitors: list });
+    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+// Toggle host anti-sleep / keep-awake (Caffeine) mode: { enabled: boolean }
+app.post('/api/screen/keep-awake', (req, res) => {
+    try {
+        const enabled = Boolean(req.body?.enabled);
+        const ok = HelperBridge.setKeepAwake(enabled);
+        if (!ok) return res.status(503).json({ success: false, error: '桌面助手未连接' });
+        res.json({ success: true, keepAwake: enabled });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 

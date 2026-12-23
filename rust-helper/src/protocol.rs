@@ -60,6 +60,13 @@ pub enum InputCommand {
     Video { codec: String },
     /// Switch the active captured monitor by index (0..monitors.len()).
     Monitor { index: usize },
+    /// Toggle host anti-sleep / keep-awake (Caffeine) mode.
+    #[serde(rename = "keep_awake")]
+    KeepAwake { enabled: bool },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Control/status messages the helper may send to Node as TEXT alongside the
@@ -78,5 +85,7 @@ pub enum HelperEvent {
         pairing_code: Option<String>,
         #[serde(default)]
         elevated: bool,
+        #[serde(default = "default_true")]
+        keep_awake: bool,
     },
 }
