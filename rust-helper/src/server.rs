@@ -56,7 +56,13 @@ impl Hub {
         let idx = self.active_monitor.load(Ordering::Relaxed);
         let active = mon_list.get(idx).or_else(|| mon_list.first());
         let encoder = if self.h264.load(Ordering::Relaxed) {
-            crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
+            let base = crate::hw_stream::detected_encoder_name().unwrap_or("openh264");
+            let prio = crate::hw_stream::gpu_prio_tag();
+            if prio.is_empty() {
+                base.to_string()
+            } else {
+                format!("{base}:{prio}")
+            }
         } else {
             "jpeg".to_string()
         };
@@ -68,7 +74,7 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
-            version: Some("2.5.0".to_string()),
+            version: Some("2.5.1".to_string()),
             encoder: Some(encoder),
         }
     }

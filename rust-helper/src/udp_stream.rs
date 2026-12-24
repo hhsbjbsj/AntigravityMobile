@@ -76,6 +76,20 @@ pub fn spawn(
             return;
         }
     };
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        #[link(name = "ws2_32")]
+        extern "system" {
+            fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
+        }
+        let sz: i32 = 2 * 1024 * 1024;
+        unsafe {
+            let raw = sock.as_raw_socket() as usize;
+            setsockopt(raw, 0xFFFF, 0x1001 /* SO_SNDBUF */, &sz as *const i32 as *const i8, 4);
+            setsockopt(raw, 0xFFFF, 0x1002 /* SO_RCVBUF */, &sz as *const i32 as *const i8, 4);
+        }
+    }
     let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
     log::info!("direct UDP H.264 + Interleaved Burst-Proof XOR FEC listening on 0.0.0.0:{port}");
 

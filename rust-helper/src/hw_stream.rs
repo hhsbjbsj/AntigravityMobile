@@ -47,6 +47,34 @@ static DETECTED_HW: OnceLock<Option<HwBackend>> = OnceLock::new();
 #[cfg(windows)]
 mod win_prio {
     use std::ffi::c_void;
+    use std::os::windows::io::AsRawSocket;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const SE_PRIVILEGE_ENABLED: u32 = 0x0000_0002;
+    const SOL_SOCKET: i32 = 0xFFFF;
+    const SO_RCVBUF: i32 = 0x1002;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct LUID {
+        low_part: u32,
+        high_part: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct LUID_AND_ATTRIBUTES {
+        luid: LUID,
+        attributes: u32,
+    }
+
+    #[repr(C)]
+    struct TOKEN_PRIVILEGES {
+        privilege_count: u32,
+        privileges: [LUID_AND_ATTRIBUTES; 1],
+    }
 
     #[link(name = "winmm")]
     extern "system" {
@@ -54,10 +82,109 @@ mod win_prio {
         fn timeEndPeriod(uPeriod: u32) -> u32;
     }
 
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(hObject: *mut c_void) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(
+            process_handle: *mut c_void,
+            desired_access: u32,
+            token_handle: *mut *mut c_void,
+        ) -> i32;
+        fn LookupPrivilegeValueW(
+            system_name: *const u16,
+            name: *const u16,
+            luid: *mut LUID,
+        ) -> i32;
+        fn AdjustTokenPrivileges(
+            token_handle: *mut c_void,
+            disable_all: i32,
+            new_state: *const TOKEN_PRIVILEGES,
+            buffer_length: u32,
+            previous_state: *mut c_void,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
     #[link(name = "gdi32")]
     extern "system" {
         // D3DKMT_SCHEDULINGPRIORITYCLASS: 0=IDLE, 1=BELOW_NORMAL, 2=NORMAL, 3=ABOVE_NORMAL, 4=HIGH, 5=REALTIME
         fn D3DKMTSetProcessSchedulingPriorityClass(hProcess: *mut c_void, priority: u32) -> i32;
+    }
+
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
+    }
+
+    // 0 = unknown, 1 = REALTIME, 2 = HIGH, 3 = NORMAL
+    static GPU_PRIO_LEVEL: AtomicU8 = AtomicU8::new(0);
+
+    pub fn gpu_prio_label() -> &'static str {
+        match GPU_PRIO_LEVEL.load(Ordering::Relaxed) {
+            1 => "rt",
+            2 => "hi",
+            3 => "norm",
+            _ => "",
+        }
+    }
+
+    pub fn set_udp_rcvbuf(sock: &std::net::UdpSocket, bytes: i32) {
+        unsafe {
+            let raw = sock.as_raw_socket() as usize;
+            let _ = setsockopt(
+                raw,
+                SOL_SOCKET,
+                SO_RCVBUF,
+                &bytes as *const i32 as *const i8,
+                std::mem::size_of::<i32>() as i32,
+            );
+        }
+    }
+
+    /// Enables `SeIncreaseBasePriorityPrivilege` on the current elevated process token.
+    /// Windows leaves this privilege DISABLED by default even for Administrators, causing
+    /// `D3DKMTSetProcessSchedulingPriorityClass(..., REALTIME)` to fail with `0xC0000061`!
+    fn enable_inc_base_priority_privilege() -> bool {
+        unsafe {
+            let mut token: *mut c_void = std::ptr::null_mut();
+            if OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                &mut token,
+            ) == 0
+                || token.is_null()
+            {
+                return false;
+            }
+            let priv_name: Vec<u16> = "SeIncreaseBasePriorityPrivilege\0".encode_utf16().collect();
+            let mut luid = LUID { low_part: 0, high_part: 0 };
+            let ok = if LookupPrivilegeValueW(std::ptr::null(), priv_name.as_ptr(), &mut luid) != 0 {
+                let tp = TOKEN_PRIVILEGES {
+                    privilege_count: 1,
+                    privileges: [LUID_AND_ATTRIBUTES {
+                        luid,
+                        attributes: SE_PRIVILEGE_ENABLED,
+                    }],
+                };
+                AdjustTokenPrivileges(
+                    token,
+                    0,
+                    &tp,
+                    std::mem::size_of::<TOKEN_PRIVILEGES>() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                ) != 0
+            } else {
+                false
+            };
+            CloseHandle(token);
+            ok
+        }
     }
 
     pub struct HighResTimerGuard;
@@ -78,20 +205,23 @@ mod win_prio {
     }
 
     /// Elevates the spawned `ffmpeg.exe` process in Windows' WDDM GPU scheduler
-    /// (Sunshine / OBS technique) so 99% GPU 3D games cannot starve `ddagrab` + NVENC.
+    /// (Sunshine / OBS technique) so 100%-GPU 3D games cannot starve `ddagrab` + NVENC.
     pub fn elevate_gpu_scheduling(handle: *mut c_void) {
+        let priv_ok = enable_inc_base_priority_privilege();
         unsafe {
-            // Try REALTIME (5, requires Admin/elevated helper); fall back to HIGH (4).
             let st_rt = D3DKMTSetProcessSchedulingPriorityClass(handle, 5);
             if st_rt == 0 {
-                log::info!("WDDM GPU priority elevated to REALTIME for ffmpeg hardware capture");
+                GPU_PRIO_LEVEL.store(1, Ordering::Relaxed);
+                log::info!("WDDM GPU priority elevated to REALTIME for ffmpeg (priv={priv_ok})");
                 return;
             }
             let st_hi = D3DKMTSetProcessSchedulingPriorityClass(handle, 4);
             if st_hi == 0 {
-                log::info!("WDDM GPU priority elevated to HIGH for ffmpeg hardware capture");
+                GPU_PRIO_LEVEL.store(2, Ordering::Relaxed);
+                log::info!("WDDM GPU priority elevated to HIGH for ffmpeg (rt={st_rt:#x}, priv={priv_ok})");
             } else {
-                log::debug!("WDDM GPU priority unchanged (rt={st_rt:#x}, hi={st_hi:#x})");
+                GPU_PRIO_LEVEL.store(3, Ordering::Relaxed);
+                log::warn!("WDDM GPU priority unchanged (rt={st_rt:#x}, hi={st_hi:#x}, priv={priv_ok})");
             }
         }
     }
@@ -229,9 +359,19 @@ pub fn detected_encoder_name() -> Option<&'static str> {
     DETECTED_HW.get_or_init(probe_hw_backend).as_ref().map(|b| b.encoder)
 }
 
+#[cfg(windows)]
+pub fn gpu_prio_tag() -> &'static str {
+    win_prio::gpu_prio_label()
+}
+
 #[cfg(not(windows))]
 pub fn detected_encoder_name() -> Option<&'static str> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn gpu_prio_tag() -> &'static str {
+    ""
 }
 
 /// Runs zero-copy GPU `ddagrab` + hardware H.264 streaming via zero-wait localhost RTP until
@@ -261,6 +401,7 @@ pub fn run_windows_hw_h264(
     // 0 AUD-next-frame wait — RTP Marker bit emits each frame within 0.05ms of NVENC completion!).
     let rtp_sock = UdpSocket::bind("127.0.0.1:0")
         .map_err(|e| format!("bind localhost RTP socket failed: {e}"))?;
+    win_prio::set_udp_rcvbuf(&rtp_sock, 2 * 1024 * 1024);
     let rtp_port = rtp_sock
         .local_addr()
         .map_err(|e| format!("RTP local_addr failed: {e}"))?
@@ -307,7 +448,7 @@ pub fn run_windows_hw_h264(
                 "-temporal-aq", "0",
                 "-rc-lookahead", "0",
                 "-delay", "0",
-                "-surfaces", "4",
+                "-surfaces", "8",
                 "-no-scenecut", "1",
                 "-strict_gop", "1",
                 "-b:v", &br_str,
