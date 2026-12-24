@@ -311,6 +311,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onRequestKeyframe = { screenVm.requestKeyframe() },
                     onFpsUpdate = { screenVm.updateLiveFps(it) },
                     onDecoderTelemetry = { c, q -> screenVm.updateDecoderTelemetry(c, q) },
+                    onRegisterDirectSink = { screenVm.registerDirectVideoSink(it) },
                     onSetGameMode = { screenVm.setGameMode(it) },
                     onSetCameraLookMode = { screenVm.setCameraLookMode(it) },
                     onGameProfileChange = { screenVm.updateGameProfile(it) },

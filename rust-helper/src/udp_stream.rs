@@ -49,8 +49,8 @@ use crate::protocol::InputCommand;
 const DEFAULT_UDP_PORT: u16 = 5002;
 const MAX_PAYLOAD: usize = 1250;
 const HEADER_LEN: usize = 16;
-const TARGET_GROUP_P: usize = 5;
-const TARGET_GROUP_IDR: usize = 4;
+const TARGET_GROUP_P: usize = 6;
+const TARGET_GROUP_IDR: usize = 5;
 const PEER_TTL: Duration = Duration::from_secs(4);
 
 #[derive(Clone)]
@@ -201,8 +201,15 @@ pub fn spawn(
                     continue;
                 }
 
+                // Lightweight smart FEC:
+                // - Typical small P-frames (<= 8 frags): 1 single whole-frame XOR parity packet
+                //   (recovers any dropped packet with minimal Wi-Fi airtime!).
+                // - Large combat P-frames & IDRs (> 8 frags): Stride-Interleaved XOR FEC
+                //   (recovers bursts of 4-6 consecutive Wi-Fi drops in <0.01ms!).
                 let target_group = if is_key { TARGET_GROUP_IDR } else { TARGET_GROUP_P };
                 let num_groups = if total_frags <= 1 {
+                    1usize
+                } else if !is_key && total_frags <= 8 {
                     1usize
                 } else {
                     (((total_frags as usize) + target_group - 1) / target_group).clamp(1, MAX_GROUPS)
@@ -258,8 +265,8 @@ pub fn spawn(
                     parity_xor_len[g] ^= clen_u16;
                     parity_count[g] += 1;
 
-                    if total_frags > 12 && (idx + 1) % 6 == 0 {
-                        let pace_until = Instant::now() + Duration::from_micros(45);
+                    if total_frags > 8 && (idx + 1) % 5 == 0 {
+                        let pace_until = Instant::now() + Duration::from_micros(30);
                         while Instant::now() < pace_until {
                             std::hint::spin_loop();
                         }

@@ -132,6 +132,7 @@ fun ScreenScreen(
     onRequestKeyframe: () -> Unit,
     onFpsUpdate: (Int) -> Unit,
     onDecoderTelemetry: (String, Int) -> Unit = { _, _ -> },
+    onRegisterDirectSink: (((VideoPacket) -> Unit)?) -> Unit = {},
     onSetGameMode: (Boolean) -> Unit,
     onSetCameraLookMode: (Boolean) -> Unit = {},
     onGameProfileChange: (GameOverlayProfile) -> Unit,
@@ -731,6 +732,7 @@ fun ScreenScreen(
                         onNeedKeyframe = onRequestKeyframe,
                         onFpsUpdate = onFpsUpdate,
                         onDecoderTelemetry = onDecoderTelemetry,
+                        onRegisterDirectSink = onRegisterDirectSink,
                         modifier = Modifier.aspectRatio(imgAspect.coerceIn(0.5f, 3.0f)),
                     )
                 } else if (currentFrame != null) {

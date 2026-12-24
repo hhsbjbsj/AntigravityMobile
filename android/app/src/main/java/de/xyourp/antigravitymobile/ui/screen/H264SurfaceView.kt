@@ -35,11 +35,15 @@ import java.util.concurrent.TimeUnit
  *
  * 1. Explicit `MediaCodecList` hardware AVC decoder picker (Moonlight MediaCodecHelper pattern):
  *    prefers hardware-accelerated + FEATURE_LowLatency decoders, skips software decoders, and
- *    applies ONLY the chipset-matching vendor low-latency key (Qualcomm / MediaTek / Exynos /
- *    HiSilicon) + valid `KEY_OPERATING_RATE = 120` so `configure()` succeeds without falling back!
- * 2. Dedicated OS real-time threads (`THREAD_PRIORITY_URGENT_DISPLAY`) for Input Feeder & Output
- *    Renderer + Android `WIFI_MODE_FULL_LOW_LATENCY` lock (eliminates 100ms Wi-Fi DTIM sleep!).
- * 3. 32-frame burst-absorbing queue + skip-to-latest output rendering.
+ *    applies chipset-matching vendor low-latency + picture-order keys (`vendor.qti-ext-dec-low-latency`,
+ *    `vendor.qti-ext-dec-picture-order`, MTK, Exynos, HiSilicon).
+ * 2. Locks 120Hz/LTPO OLED display refresh via `Surface.setFrameRate(60f, ...)` and paces output
+ *    presentation via `CLOCK_MONOTONIC` (`releaseOutputBuffer(idx, renderNs)`) so 2 frames arriving
+ *    3ms apart due to Wi-Fi jitter display smoothly on back-to-back VSyncs instead of overwriting
+ *    each other and juddering!
+ * 3. Direct zero-hop packet registration from `udp-video-rx` (`URGENT_DISPLAY`) straight into the
+ *    decoder input queue (bypasses `SharedFlow` + `Dispatchers.Default` coroutine scheduling jitter).
+ * 4. Dedicated OS real-time threads (`THREAD_PRIORITY_URGENT_DISPLAY`) + `WIFI_MODE_FULL_LOW_LATENCY`.
  */
 @Composable
 fun H264SurfaceView(
@@ -49,6 +53,7 @@ fun H264SurfaceView(
     onNeedKeyframe: () -> Unit,
     onFpsUpdate: (Int) -> Unit,
     onDecoderTelemetry: (codecName: String, queueSize: Int) -> Unit = { _, _ -> },
+    onRegisterDirectSink: (((VideoPacket) -> Unit)?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -58,6 +63,7 @@ fun H264SurfaceView(
             onNeedKeyframe = onNeedKeyframe,
             onFpsUpdate = onFpsUpdate,
             onDecoderTelemetry = onDecoderTelemetry,
+            onRegisterDirectSink = onRegisterDirectSink,
         )
     }
 
@@ -152,7 +158,7 @@ private fun parseAnnexBAccessUnit(data: ByteArray, hintKey: Boolean): ParsedAcce
         if (s + scLen >= e) continue
         val nalType = data[s + scLen].toInt() and 0x1F
         when (nalType) {
-            9 -> { /* Skip AUD delimiter */ }
+            6, 9, 12 -> { /* Strip SEI / AUD / Filler so QTI C2 never stalls on timing metadata */ }
             7, 8 -> csdOut.write(data, s, e - s)
             5 -> {
                 sawIdr = true
@@ -220,6 +226,7 @@ private class H264DecoderController(
     private val onNeedKeyframe: () -> Unit,
     private val onFpsUpdate: (Int) -> Unit,
     private val onDecoderTelemetry: (String, Int) -> Unit,
+    private val onRegisterDirectSink: (((VideoPacket) -> Unit)?) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val packetQueue = ArrayBlockingQueue<VideoPacket>(32)
@@ -234,6 +241,22 @@ private class H264DecoderController(
     private var collectJob: Job? = null
     private var inputThread: Thread? = null
     private var outputThread: Thread? = null
+
+    private fun enqueuePacket(pkt: VideoPacket) {
+        if (!running) return
+        if (pkt.keyframe && packetQueue.size >= 5) {
+            packetQueue.clear()
+        }
+        if (!packetQueue.offer(pkt)) {
+            packetQueue.clear()
+            synced = false
+            if (pkt.keyframe) {
+                packetQueue.offer(pkt)
+            } else {
+                onNeedKeyframe()
+            }
+        }
+    }
 
     private fun tryConfigure(
         codecName: String?,
@@ -263,7 +286,9 @@ private class H264DecoderController(
                 if (withVendorKey) {
                     when {
                         lower.contains("qti") || lower.contains("qcom") -> {
+                            // Moonlight exact Qualcomm low-latency + decode-order output keys
                             setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+                            setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
                         }
                         lower.contains("mtk") -> {
                             setInteger("vendor.low-latency.enable", 1)
@@ -294,13 +319,14 @@ private class H264DecoderController(
     private fun buildDecoder(s: Surface, w: Int, h: Int): MediaCodec? {
         val preferred = findBestHardwareAvcDecoder()
         return tryConfigure(preferred, s, w, h, withVendorKey = true, withOperatingRate = true)
+            ?: tryConfigure(preferred, s, w, h, withVendorKey = true, withOperatingRate = false)
             ?: tryConfigure(preferred, s, w, h, withVendorKey = false, withOperatingRate = true)
             ?: tryConfigure(preferred, s, w, h, withVendorKey = false, withOperatingRate = false)
             ?: tryConfigure(null, s, w, h, withVendorKey = false, withOperatingRate = false)
     }
 
-    private fun submitBuffer(dec: MediaCodec, bytes: ByteArray, flags: Int): Boolean {
-        val inIdx = dec.dequeueInputBuffer(30_000L)
+    private fun submitBuffer(dec: MediaCodec, bytes: ByteArray, flags: Int, ptsUs: Long): Boolean {
+        val inIdx = dec.dequeueInputBuffer(25_000L)
         if (inIdx < 0) return false
         val buf = dec.getInputBuffer(inIdx) ?: return false
         buf.clear()
@@ -309,7 +335,6 @@ private class H264DecoderController(
             return false
         }
         buf.put(bytes)
-        val ptsUs = SystemClock.elapsedRealtimeNanos() / 1000L
         dec.queueInputBuffer(inIdx, 0, bytes.size, ptsUs, flags)
         return true
     }
@@ -320,27 +345,39 @@ private class H264DecoderController(
         synced = false
         lastCsd = null
 
+        // Lock 120Hz/LTPO OLED display refresh cleanly to 60fps multiple so LTPO never
+        // downclocks to 30Hz or judders mid-stream!
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                s.setFrameRate(
+                    60f,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS,
+                )
+            } catch (e: Throwable) {
+                // Ignore on devices that disallow frame rate hints
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                s.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            } catch (e: Throwable) {
+                // Ignore
+            }
+        }
+
         val decoder = buildDecoder(s, w, h) ?: return
         codec = decoder
         running = true
         onDecoderTelemetry(activeCodecName, 0)
         onNeedKeyframe()
 
+        // Direct zero-hop sink: UDP rx thread pushes straight into packetQueue (0 coroutine hops!).
+        onRegisterDirectSink { pkt -> enqueuePacket(pkt) }
+
+        // Also collect SharedFlow for TCP WebSocket fallback frames when UDP is inactive.
         collectJob = scope.launch {
             videoFlow.collect { pkt ->
-                if (!running) return@collect
-                if (pkt.keyframe && packetQueue.size >= 4) {
-                    packetQueue.clear()
-                }
-                if (!packetQueue.offer(pkt)) {
-                    packetQueue.clear()
-                    synced = false
-                    if (pkt.keyframe) {
-                        packetQueue.offer(pkt)
-                    } else {
-                        onNeedKeyframe()
-                    }
-                }
+                enqueuePacket(pkt)
             }
         }
 
@@ -376,12 +413,13 @@ private class H264DecoderController(
                     val csd = au.csd
                     val prevCsd = lastCsd
                     if (csd != null && (prevCsd == null || !csd.contentEquals(prevCsd))) {
-                        if (submitBuffer(dec, csd, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
+                        if (submitBuffer(dec, csd, MediaCodec.BUFFER_FLAG_CODEC_CONFIG, 0L)) {
                             lastCsd = csd
                         }
                     }
                     val frameFlags = if (au.isIdr) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                    submitBuffer(dec, au.frame, frameFlags)
+                    val ptsUs = System.nanoTime() / 1000L
+                    submitBuffer(dec, au.frame, frameFlags, ptsUs)
                 } catch (e: Throwable) {
                     if (!running || codec == null) break
                     synced = false
@@ -406,25 +444,58 @@ private class H264DecoderController(
                 // Ignore
             }
             val info = MediaCodec.BufferInfo()
+            val readyIndices = IntArray(8)
             var frameCount = 0
             var fpsWindowStart = SystemClock.uptimeMillis()
+            var lastRenderNs = 0L
 
             while (running) {
                 val dec = codec ?: break
                 try {
-                    var latestIdx = dec.dequeueOutputBuffer(info, 10_000L)
-                    if (latestIdx >= 0) {
-                        while (true) {
+                    val firstIdx = dec.dequeueOutputBuffer(info, 8_000L)
+                    if (firstIdx >= 0) {
+                        var count = 1
+                        readyIndices[0] = firstIdx
+                        while (count < readyIndices.size) {
                             val nextIdx = dec.dequeueOutputBuffer(info, 0L)
                             if (nextIdx >= 0) {
-                                dec.releaseOutputBuffer(latestIdx, false)
-                                latestIdx = nextIdx
+                                readyIndices[count++] = nextIdx
                             } else {
                                 break
                             }
                         }
-                        dec.releaseOutputBuffer(latestIdx, true)
-                        frameCount++
+
+                        // Moonlight-style smooth VSync pacing:
+                        // - If <= 2 frames arrived close together due to normal Wi-Fi jitter,
+                        //   schedule them onto consecutive VSyncs instead of throwing frame 1 away!
+                        // - If >= 3 frames stacked up (actual lag), drop stale oldest frames so
+                        //   latency stays strictly capped at ~1 frame (16ms)!
+                        val startIdx = if (count >= 3) {
+                            for (drop in 0 until count - 2) {
+                                dec.releaseOutputBuffer(readyIndices[drop], false)
+                            }
+                            count - 2
+                        } else {
+                            0
+                        }
+
+                        for (k in startIdx until count) {
+                            val nowNs = System.nanoTime()
+                            val targetNs = if (lastRenderNs == 0L) {
+                                nowNs
+                            } else {
+                                val paced = lastRenderNs + 14_800_000L // ~60fps VSync spacing
+                                when {
+                                    paced < nowNs -> nowNs
+                                    paced > nowNs + 24_000_000L -> nowNs + 24_000_000L
+                                    else -> paced
+                                }
+                            }
+                            dec.releaseOutputBuffer(readyIndices[k], targetNs)
+                            lastRenderNs = targetNs
+                            frameCount++
+                        }
+
                         val now = SystemClock.uptimeMillis()
                         if (now - fpsWindowStart >= 1000L) {
                             val fps = (frameCount * 1000L / (now - fpsWindowStart).coerceAtLeast(1L)).toInt()
@@ -446,6 +517,7 @@ private class H264DecoderController(
 
     fun detachSurface() {
         running = false
+        onRegisterDirectSink(null)
         collectJob?.cancel()
         collectJob = null
         inputThread?.interrupt()

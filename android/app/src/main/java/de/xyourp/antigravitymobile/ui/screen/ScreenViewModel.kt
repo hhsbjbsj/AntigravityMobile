@@ -57,6 +57,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val pendingRelY = AtomicInteger(0)
     @Volatile private var activeDecoderName: String = ""
     @Volatile private var activeDecoderQueue: Int = 0
+    @Volatile private var lastStableDecFps: Int = 0
 
     /** Active streaming preset (default: ultra-low-latency 60fps H.264 hardware decode!). */
     private val _streamPreset = MutableStateFlow(StreamQualityPreset.STREAM_60_FAST)
@@ -204,7 +205,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                         put("codec", activeDecoderName)
                         put("transport", if (st.active) "udp" else "tcp")
                         put("rxFps", (st.rxFrames + 1) / 2)
-                        put("decFps", _liveFps.value)
+                        put("decFps", if (_liveFps.value > 0) _liveFps.value else lastStableDecFps)
                         put("fecHealed", st.fecHealed)
                         put("droppedFrames", st.droppedFrames)
                         put("queueSize", activeDecoderQueue)
@@ -274,6 +275,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun updateLiveFps(fps: Int) {
         _liveFps.value = fps
+        if (fps > 0) lastStableDecFps = fps
+    }
+
+    fun registerDirectVideoSink(sink: ((VideoPacket) -> Unit)?) {
+        repo.socket.directVideoSink = sink
     }
 
     fun updateDecoderTelemetry(codecName: String, queueSize: Int) {

@@ -109,10 +109,12 @@ fun GameOverlay(
     val latestOnScroll by rememberUpdatedState(onScroll)
     val latestOnTap by rememberUpdatedState(onTapNormalized)
 
-    // Visual pressed state per control id + joystick thumb offset (-1..1)
+    // Visual pressed state per control id + joystick thumb offset (-1..1).
+    // Kept as a State object read ONLY inside Canvas draw phase so 120-240Hz thumb
+    // movement while walking triggers ZERO Compose recompositions across buttons!
     val pressedIds = remember { mutableStateMapOf<String, Boolean>() }
     val pressedAtMs = remember { HashMap<String, Long>() }
-    var joyKnob by remember { mutableStateOf(Offset.Zero) }
+    val joyKnobState = remember { mutableStateOf(Offset.Zero) }
     var selectedEditId by remember { mutableStateOf<String?>(null) }
 
     // Track currently held remote keys & mouse buttons so we ALWAYS release cleanly on exit/pause
@@ -169,7 +171,7 @@ fun GameOverlay(
         heldMouseButtons.toList().forEach { setRemoteMouse(it, false) }
         pressedIds.clear()
         pressedAtMs.clear()
-        joyKnob = Offset.Zero
+        joyKnobState.value = Offset.Zero
     }
 
     DisposableEffect(editing) {
@@ -237,9 +239,10 @@ fun GameOverlay(
                             style = Stroke(width = if (isSelected) 3.dp.toPx() else 2.dp.toPx()),
                         )
                         val knobR = r * 0.36f
+                        val knob = joyKnobState.value
                         val knobCenter = Offset(
-                            center.x + joyKnob.x * (r - knobR),
-                            center.y + joyKnob.y * (r - knobR),
+                            center.x + knob.x * (r - knobR),
+                            center.y + knob.y * (r - knobR),
                         )
                         drawCircle(
                             color = accent.copy(alpha = (if (isPressed) 0.85f else 0.50f) * alpha),
@@ -342,7 +345,7 @@ fun GameOverlay(
                             } else d
                             val nx = (clamped.x / joyRadius).coerceIn(-1f, 1f)
                             val ny = (clamped.y / joyRadius).coerceIn(-1f, 1f)
-                            joyKnob = Offset(nx, ny)
+                            joyKnobState.value = Offset(nx, ny)
                             val dead = 0.24f
                             setRemoteKey("w", ny < -dead)
                             setRemoteKey("s", ny > dead)
@@ -353,7 +356,7 @@ fun GameOverlay(
                         fun releaseJoystick() {
                             joyPointer = null
                             if (joyItemId.isNotEmpty()) pressedIds.remove(joyItemId)
-                            joyKnob = Offset.Zero
+                            joyKnobState.value = Offset.Zero
                             setRemoteKey("w", false)
                             setRemoteKey("s", false)
                             setRemoteKey("a", false)

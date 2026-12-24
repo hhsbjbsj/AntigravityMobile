@@ -76,6 +76,8 @@ class LiveSocket(private val scope: CoroutineScope) {
     @Volatile var appForeground: Boolean = true
     /** True while direct Rust -> Android UDP 5002 video stream is actively delivering H.264 frames. */
     @Volatile var udpVideoActive: Boolean = false
+    /** Zero-hop direct video packet sink registered by active H264SurfaceView decoder. */
+    @Volatile var directVideoSink: ((VideoPacket) -> Unit)? = null
 
     /**
      * Conflated latest-frame inbox for raw JPEG packets (offloads BitmapFactory
@@ -256,7 +258,12 @@ class LiveSocket(private val scope: CoroutineScope) {
 
     fun emitExternalVideo(pkt: VideoPacket) {
         if (screenWatching && appForeground) {
-            _video.tryEmit(pkt)
+            val sink = directVideoSink
+            if (sink != null) {
+                sink(pkt)
+            } else {
+                _video.tryEmit(pkt)
+            }
         }
     }
 

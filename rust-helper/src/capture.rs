@@ -492,7 +492,7 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
-        version: Some("2.4.0".to_string()),
+        version: Some("2.5.0".to_string()),
         encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
             crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
         } else {
@@ -604,7 +604,7 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
-        version: Some("2.4.0".to_string()),
+        version: Some("2.5.0".to_string()),
         encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
             crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
         } else {
