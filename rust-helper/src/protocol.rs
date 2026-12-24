@@ -80,6 +80,8 @@ pub enum InputCommand {
     /// Toggle host anti-sleep / keep-awake (Caffeine) mode.
     #[serde(rename = "keep_awake")]
     KeepAwake { enabled: bool },
+    /// Notify helper whether any phone is actively watching the Screen tab (auto-sleep GPU encoder at 0W when idle!).
+    Watch { active: bool },
 }
 
 fn default_true() -> bool {

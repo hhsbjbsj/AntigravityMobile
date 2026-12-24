@@ -27,6 +27,7 @@ pub struct Hub {
     pub target_max_w: Arc<AtomicU32>,
     pub force_keyframe: Arc<AtomicBool>,
     pub udp_active: Arc<AtomicBool>,
+    pub screen_watching: Arc<AtomicBool>,
     pub monitors: Arc<RwLock<Vec<MonitorInfo>>>,
     pub active_monitor: Arc<AtomicUsize>,
 }
@@ -46,6 +47,7 @@ impl Hub {
             target_max_w: Arc::new(AtomicU32::new(1920)),
             force_keyframe: Arc::new(AtomicBool::new(false)),
             udp_active: Arc::new(AtomicBool::new(false)),
+            screen_watching: Arc::new(AtomicBool::new(false)),
             monitors: Arc::new(RwLock::new(Vec::new())),
             active_monitor: Arc::new(AtomicUsize::new(0)),
         }
@@ -74,7 +76,7 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
-            version: Some("2.5.2".to_string()),
+            version: Some("2.6.0".to_string()),
             encoder: Some(encoder),
         }
     }
@@ -116,15 +118,15 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
             // Outbound: encoded frames -> Node as binary.
             frame = frames.recv() => match frame {
                 Ok(bytes) => {
-                    let is_h264 = bytes.len() > 1 && bytes[0] == 0x48;
+                    let is_video = bytes.len() > 1 && (bytes[0] == 0x48 || bytes[0] == 0x49);
                     // While a phone is actively receiving direct UDP 5002 video, skip forwarding
-                    // 60fps H.264 over localhost WS to Node (saves ~100% Node V8 CPU during combat!).
-                    if is_h264 && hub.udp_active.load(Ordering::Relaxed) {
+                    // 60fps video over localhost WS to Node (saves ~100% Node V8 CPU during combat!).
+                    if is_video && hub.udp_active.load(Ordering::Relaxed) {
                         wait_h264_keyframe = true;
                         continue;
                     }
-                    let is_key = is_h264 && bytes[1] == 1;
-                    if is_h264 && wait_h264_keyframe && !is_key {
+                    let is_key = is_video && bytes[1] == 1;
+                    if is_video && wait_h264_keyframe && !is_key {
                         continue;
                     }
                     if is_key {
@@ -190,6 +192,9 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                         Ok(InputCommand::KeepAwake { enabled }) => {
                             crate::power::set_enabled(enabled);
                             let _ = hub.events_tx.send(hub.current_hello());
+                        }
+                        Ok(InputCommand::Watch { active }) => {
+                            hub.screen_watching.store(active, Ordering::Relaxed);
                         }
                         Ok(cmd) => { let _ = hub.input_tx.send(cmd); }
                         Err(e) => log::warn!("bad input command: {e}: {txt}"),

@@ -101,6 +101,8 @@ async fn main() {
                     target_bitrate_kbps: hub.target_bitrate_kbps.clone(),
                     target_max_w: hub.target_max_w.clone(),
                     force_keyframe: hub.force_keyframe.clone(),
+                    udp_active: hub.udp_active.clone(),
+                    screen_watching: hub.screen_watching.clone(),
                 },
             );
         }

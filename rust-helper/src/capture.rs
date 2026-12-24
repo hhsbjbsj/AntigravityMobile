@@ -30,6 +30,8 @@ pub struct StreamSettings {
     pub target_bitrate_kbps: Arc<AtomicU32>,
     pub target_max_w: Arc<AtomicU32>,
     pub force_keyframe: Arc<AtomicBool>,
+    pub udp_active: Arc<AtomicBool>,
+    pub screen_watching: Arc<AtomicBool>,
 }
 
 /// Tunables for the capture loop.
@@ -492,7 +494,7 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
-        version: Some("2.5.2".to_string()),
+        version: Some("2.6.0".to_string()),
         encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
             crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
         } else {
@@ -604,7 +606,7 @@ fn run_once(
         pairing_code: None,
         elevated: crate::input::is_elevated(),
         keep_awake: crate::power::is_enabled(),
-        version: Some("2.5.2".to_string()),
+        version: Some("2.6.0".to_string()),
         encoder: Some(if stream_cfg.h264.load(Ordering::Relaxed) {
             crate::hw_stream::detected_encoder_name().unwrap_or("openh264").to_string()
         } else {
@@ -623,16 +625,22 @@ fn run_once(
 
         let use_h264 = stream_cfg.h264.load(Ordering::Relaxed);
 
-        // On Windows, prefer zero-copy GPU VRAM capture + hardware H.264 (NVENC/AMF/QSV/MF)
-        // when in H.264 mode — 1080p60 at ~0% CPU and crystal clarity (Sunshine/Moonlight style)!
+        // On Windows, prefer zero-copy GPU VRAM capture + hardware HEVC/H.264 (NVENC/AMF/QSV/MF)
+        // when in H.264/HEVC mode — automatically sleeps at 0W when nobody is watching the Screen tab!
         #[cfg(windows)]
         if use_h264 && crate::hw_stream::is_available() {
+            if !stream_cfg.udp_active.load(Ordering::Relaxed)
+                && !stream_cfg.screen_watching.load(Ordering::Relaxed)
+            {
+                std::thread::sleep(Duration::from_millis(60));
+                continue;
+            }
             // Release DXGI scrap capturer while ffmpeg ddagrab owns the output duplication
             drop(cap);
             match crate::hw_stream::run_windows_hw_h264(idx, frames_tx, active_monitor, stream_cfg) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
-                    log::warn!("GPU hw H.264 stream exited ({e}), falling back to built-in capture");
+                    log::warn!("GPU hw video stream exited ({e}), falling back to built-in capture");
                     return Err(e);
                 }
             }

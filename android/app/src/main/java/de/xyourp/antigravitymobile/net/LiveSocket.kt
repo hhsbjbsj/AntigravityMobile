@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit
 /** One decoded `{event,data,ts}` frame from the bridge WebSocket. */
 data class SocketMessage(val event: String, val data: JsonElement?)
 
-/** One H.264 access unit demuxed from the binary stream. */
-data class VideoPacket(val keyframe: Boolean, val data: ByteArray)
+/** One H.264 or HEVC (H.265) access unit demuxed from the binary stream. */
+data class VideoPacket(val keyframe: Boolean, val data: ByteArray, val isHevc: Boolean = false)
 
 /**
  * WebSocket client for the bridge. Single connection, shared on the same port as
@@ -218,7 +218,16 @@ class LiveSocket(private val scope: CoroutineScope) {
                     }
                     0x48 -> { // 'H' H.264: [0x48, keyflag, ...annexb]
                         if (!udpVideoActive && b.size > 2) {
-                            _video.tryEmit(VideoPacket(b[1].toInt() == 1, b.copyOfRange(2, b.size)))
+                            val pkt = VideoPacket(b[1].toInt() == 1, b.copyOfRange(2, b.size), isHevc = false)
+                            val sink = directVideoSink
+                            if (sink != null) sink(pkt) else _video.tryEmit(pkt)
+                        }
+                    }
+                    0x49 -> { // 'I' HEVC (H.265): [0x49, keyflag, ...annexb]
+                        if (!udpVideoActive && b.size > 2) {
+                            val pkt = VideoPacket(b[1].toInt() == 1, b.copyOfRange(2, b.size), isHevc = true)
+                            val sink = directVideoSink
+                            if (sink != null) sink(pkt) else _video.tryEmit(pkt)
                         }
                     }
                     else -> { // legacy untagged JPEG

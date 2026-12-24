@@ -51,10 +51,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         },
     )
 
-    // 60Hz camera delta coalescer: batches 120-240Hz touch events into clean 16ms packets
-    // (sent via 8-byte direct UDP 5002 when active!) so frantic combat swipes never flood Wi-Fi.
+    // Event-driven 60Hz camera delta coalescer: sleeps at 0.00% CPU when not swiping camera,
+    // wakes instantly on finger move and sends 8-byte direct UDP 5002 packets every 16ms!
     private val pendingRelX = AtomicInteger(0)
     private val pendingRelY = AtomicInteger(0)
+    private val relMoveSignal = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var activeDecoderName: String = ""
     @Volatile private var activeDecoderQueue: Int = 0
     @Volatile private var lastStableDecFps: Int = 0
@@ -176,11 +177,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(16)
-                val dx = pendingRelX.getAndSet(0)
-                val dy = pendingRelY.getAndSet(0)
-                if (dx != 0 || dy != 0) {
+            for (_sig in relMoveSignal) {
+                while (isActive) {
+                    val dx = pendingRelX.getAndSet(0)
+                    val dy = pendingRelY.getAndSet(0)
+                    if (dx == 0 && dy == 0) break
                     if (!udpReceiver.sendRelMove(dx, dy)) {
                         val token = repo.socket.deviceToken()
                         val payload = buildJsonObject {
@@ -191,6 +192,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                         }.toString()
                         repo.socket.send(payload)
                     }
+                    delay(16)
                 }
             }
         }
@@ -314,11 +316,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.send(payload)
     }
 
-    /** 60Hz coalesced relative mouse delta for 3D camera rotation (8-byte direct UDP 5002!). */
+    /** Event-driven 60Hz coalesced relative mouse delta for 3D camera rotation (8-byte direct UDP 5002!). */
     fun relMove(dx: Int, dy: Int) {
         if (dx == 0 && dy == 0) return
         pendingRelX.addAndGet(dx)
         pendingRelY.addAndGet(dy)
+        relMoveSignal.trySend(Unit)
     }
 
     /** Ultra-low-latency WS mouse button press/release without warping 3D game cursor. */

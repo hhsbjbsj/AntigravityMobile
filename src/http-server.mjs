@@ -3333,6 +3333,9 @@ wss.on('connection', (ws, req) => {
                 const now = Date.now();
                 const wasWatching = Boolean(ws._screenWatchUntil && ws._screenWatchUntil >= now);
                 ws._screenWatchUntil = now + 8000;
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.setWatching(true);
+                }
                 if (!wasWatching && ws._videoCodec === 'h264' && HelperBridge.isConnected()) {
                     ws._needsKeyframe = true;
                     HelperBridge.requestKeyframe();
@@ -3385,6 +3388,17 @@ wss.on('connection', (ws, req) => {
             } else if (msg.action === 'unwatch_screen') {
                 ws._screenWatchUntil = 0;
                 ws._udpVideoActive = false;
+                const now = Date.now();
+                let anyWatching = false;
+                for (const c of clients) {
+                    if (c.readyState === WebSocket.OPEN && c._screenWatchUntil && c._screenWatchUntil >= now) {
+                        anyWatching = true;
+                        break;
+                    }
+                }
+                if (HelperBridge.isConnected()) {
+                    HelperBridge.setWatching(anyWatching);
+                }
             }
         } catch (e) {
             ws.send(JSON.stringify({ event: 'error', data: { message: e.message } }));
@@ -3418,13 +3432,27 @@ setInterval(() => {
     }
 }, 15000).unref();
 
+// Periodically sync active screen-watcher state to desktop-helper so idle GPU encoder sleeps at 0W.
+setInterval(() => {
+    if (!HelperBridge.isConnected()) return;
+    const now = Date.now();
+    let anyWatching = false;
+    for (const c of clients) {
+        if (c.readyState === WebSocket.OPEN && c._screenWatchUntil && c._screenWatchUntil >= now) {
+            anyWatching = true;
+            break;
+        }
+    }
+    HelperBridge.setWatching(anyWatching);
+}, 4000).unref();
+
 // Broadcast binary frames from the Rust helper (whole-desktop capture) ONLY to
 // clients actively viewing the Screen tab, with strict WebSocket backpressure
 // frame-dropping so slow Wi-Fi / 5G / Tailscale links NEVER pile up stale frames!
 HelperBridge.helperEvents.on('frame', (buf) => {
     const now = Date.now();
     const isJpeg = buf.length > 0 && buf[0] === 0x4A;
-    const isH264 = buf.length > 1 && buf[0] === 0x48;
+    const isH264 = buf.length > 1 && (buf[0] === 0x48 || buf[0] === 0x49);
     const isH264Key = isH264 && buf[1] === 1;
     // Real-time H.264 backpressure ceiling: strict-VBV NVENC caps IDRs at ~48-80KB, so 192KB/384KB
     // gives 4x headroom for normal frames while capping Wi-Fi/Tailscale stall buildup under ~150ms!

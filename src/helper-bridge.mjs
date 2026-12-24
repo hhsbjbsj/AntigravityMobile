@@ -79,7 +79,7 @@ function connect() {
             // thumbnail) stays valid even while the phone is on the H.264 stream.
             if (data.length > 0 && data[0] === 0x4A) {
                 latestFrame = data.subarray(1);
-            } else if (data.length > 1 && data[0] === 0x48 && data[1] === 1) {
+            } else if (data.length > 1 && (data[0] === 0x48 || data[0] === 0x49) && data[1] === 1) {
                 latestH264Key = data;
             }
             // Forward the full tagged buffer to phone clients (they demux it).
@@ -189,6 +189,10 @@ export function requestKeyframe() {
     if (now - lastKeyReqAt < 400) return false;
     lastKeyReqAt = now;
     return sendInput({ type: 'keyframe' });
+}
+
+export function setWatching(active) {
+    return sendInput({ type: 'watch', active: Boolean(active) });
 }
 
 export function isConnected() { return connected; }

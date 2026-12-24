@@ -171,7 +171,8 @@ pub fn spawn(
         loop {
             match frames_rx.recv().await {
                 Ok(pkt) => {
-                    if pkt.len() > 2 && pkt[0] == 0x48 {
+                    // 0x48 'H' = H.264, 0x49 'I' = HEVC (H.265)
+                    if pkt.len() > 2 && (pkt[0] == 0x48 || pkt[0] == 0x49) {
                         let _ = tx.try_send(pkt);
                     }
                 }
@@ -209,6 +210,7 @@ pub fn spawn(
                     continue;
                 }
 
+                let is_hevc = pkt[0] == 0x49;
                 let is_key = pkt[1] == 1;
                 let payload = &pkt[2..];
                 if payload.is_empty() {
@@ -237,7 +239,8 @@ pub fn spawn(
 
                 let fid = frame_id;
                 frame_id = frame_id.wrapping_add(1).max(1);
-                let base_flag = if is_key { 1u8 } else { 0u8 };
+                // flags: bit 0 = keyframe, bit 1 = parity, bit 2 = HEVC (H.265)
+                let base_flag = (if is_key { 1u8 } else { 0u8 }) | (if is_hevc { 4u8 } else { 0u8 });
 
                 // Clear active parity slots
                 for g in 0..num_groups {
@@ -285,8 +288,8 @@ pub fn spawn(
                     parity_xor_len[g] ^= clen_u16;
                     parity_count[g] += 1;
 
-                    if total_frags > 8 && (idx + 1) % 5 == 0 {
-                        let pace_until = Instant::now() + Duration::from_micros(30);
+                    if total_frags > 12 && (idx + 1) % 6 == 0 {
+                        let pace_until = Instant::now() + Duration::from_micros(20);
                         while Instant::now() < pace_until {
                             std::hint::spin_loop();
                         }

@@ -372,7 +372,11 @@ mod mac_input {
                         }
                     }
                 }
-                InputCommand::Video { .. } | InputCommand::Keyframe {} | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
+                InputCommand::Video { .. }
+        | InputCommand::Keyframe {}
+        | InputCommand::Monitor { .. }
+        | InputCommand::KeepAwake { .. }
+        | InputCommand::Watch { .. } => {}
             }
         }
 
@@ -1113,7 +1117,11 @@ fn dispatch(
         InputCommand::Text { text } => {
             enigo.text(text).map_err(|e| e.to_string())?;
         }
-        InputCommand::Video { .. } | InputCommand::Keyframe {} | InputCommand::Monitor { .. } | InputCommand::KeepAwake { .. } => {}
+        InputCommand::Video { .. }
+        | InputCommand::Keyframe {}
+        | InputCommand::Monitor { .. }
+        | InputCommand::KeepAwake { .. }
+        | InputCommand::Watch { .. } => {}
     }
     Ok(())
 }

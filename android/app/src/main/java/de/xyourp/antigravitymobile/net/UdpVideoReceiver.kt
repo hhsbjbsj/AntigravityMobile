@@ -46,7 +46,7 @@ class UdpVideoReceiver(
         val xorData: ByteArray,
     )
 
-    private class FrameAssembly(val fragCnt: Int, val isKey: Boolean) {
+    private class FrameAssembly(val fragCnt: Int, val isKey: Boolean, val isHevc: Boolean) {
         val parts = arrayOfNulls<ByteArray>(fragCnt)
         val parities = ArrayList<InterleavedParity>(8)
         var received = 0
@@ -237,7 +237,7 @@ class UdpVideoReceiver(
                     udpFlowing = true
                     onUdpStateChanged(true)
                 }
-                onVideoPacket(VideoPacket(asm.isKey, out))
+                onVideoPacket(VideoPacket(asm.isKey, out, asm.isHevc))
                 return true
             }
 
@@ -279,6 +279,7 @@ class UdpVideoReceiver(
                 val flags = buf[10].toInt() and 0xFF
                 val isKey = (flags and 1) != 0
                 val isParity = isAi && ((flags and 2) != 0)
+                val isHevc = isAi && ((flags and 4) != 0)
 
                 if (totalFrags <= 0 || totalFrags > 512) continue
                 if (lastCompletedId != 0 && (frameId - lastCompletedId) <= 0) continue
@@ -295,7 +296,7 @@ class UdpVideoReceiver(
                         udpFlowing = true
                         onUdpStateChanged(true)
                     }
-                    onVideoPacket(VideoPacket(isKey, out))
+                    onVideoPacket(VideoPacket(isKey, out, isHevc))
                     continue
                 }
 
@@ -305,7 +306,7 @@ class UdpVideoReceiver(
                         val oldest = assemblies.keys.minWithOrNull { a, b -> (a - b) }
                         if (oldest != null) assemblies.remove(oldest)
                     }
-                    asm = FrameAssembly(totalFrags, isKey)
+                    asm = FrameAssembly(totalFrags, isKey, isHevc)
                     assemblies[frameId] = asm
                 }
                 if (asm.fragCnt != totalFrags) continue
