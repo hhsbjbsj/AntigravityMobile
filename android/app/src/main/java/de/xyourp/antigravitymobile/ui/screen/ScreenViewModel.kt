@@ -163,10 +163,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         viewModelScope.launch {
             repo.gameOverlayJson.collect { raw ->
                 if (!raw.isNullOrBlank()) {
-                    // First try loading multi-game GameProfileLibrary; gracefully migrate legacy single GameOverlayProfile!
-                    val loadedLib = runCatching {
-                        ApiClient.json.decodeFromString<GameProfileLibrary>(raw)
-                    }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }
+                    // First try loading multi-game GameProfileLibrary (when JSON contains "profiles");
+                    // otherwise gracefully migrate legacy single GameOverlayProfile preserving custom tweaks!
+                    val loadedLib = (if (raw.contains("\"profiles\"")) {
+                        runCatching { ApiClient.json.decodeFromString<GameProfileLibrary>(raw) }.getOrNull()
+                    } else null)?.takeIf { it.profiles.isNotEmpty() }
                         ?: runCatching {
                             val legacy = ApiClient.json.decodeFromString<GameOverlayProfile>(raw)
                             if (legacy.items.isNotEmpty()) {
