@@ -41,8 +41,9 @@ enum class StreamQualityPreset(
     val bitrateKbps: Int,
     val maxW: Int,
 ) {
-    STREAM_60_FAST("流畅 1080p · 60fps", "流畅60", "h264", 60, 5500, 1920),
-    STREAM_60_HD("超清 1080p · 60fps", "超清", "h264", 60, 9500, 1920),
+    STREAM_60_FAST("流畅 1080p · 60fps", "流畅60", "h264", 60, 6000, 1920),
+    STREAM_60_HD("超清 1080p · 60fps", "超清", "h264", 60, 11000, 1920),
+    STREAM_60_RAW("原画 1080p · 60fps", "原画", "h264", 60, 16000, 1920),
     STREAM_30_SAVER("省流 720p · 30fps", "省流", "h264", 30, 2500, 1280),
     DESKTOP_JPEG("桌面兼容 · JPEG", "桌面", "jpeg", 20, 4000, 1440),
 }

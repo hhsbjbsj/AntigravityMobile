@@ -76,7 +76,7 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
-            version: Some("2.6.0".to_string()),
+            version: Some("2.7.0".to_string()),
             encoder: Some(encoder),
         }
     }
@@ -168,7 +168,7 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
                             let eff_fps = fps.unwrap_or(default_fps).clamp(10, 60);
                             hub.target_fps.store(eff_fps, Ordering::Relaxed);
                             if let Some(br) = bitrate_kbps {
-                                hub.target_bitrate_kbps.store(br.clamp(800, 20000), Ordering::Relaxed);
+                                hub.target_bitrate_kbps.store(br.clamp(800, 25000), Ordering::Relaxed);
                             }
                             let eff_w = max_w.unwrap_or(if use_h264 { 1920 } else { 1440 }).clamp(640, 2560);
                             hub.target_max_w.store(eff_w, Ordering::Relaxed);
