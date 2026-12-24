@@ -1,6 +1,7 @@
 // desktop-helper — full-desktop capture + multi-monitor + input helper for Antigravity Mobile.
 
 mod antigravity;
+mod audio_stream;
 mod capture;
 mod h264;
 mod hw_stream;

@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class UdpVideoReceiver(
     private val onVideoPacket: (VideoPacket) -> Unit,
     private val onUdpStateChanged: (Boolean) -> Unit,
+    private val onAudioPacket: (ByteArray, Int) -> Unit = { _, _ -> },
 ) {
     companion object {
         const val UDP_PORT = 5002
@@ -30,6 +31,8 @@ class UdpVideoReceiver(
         private const val UDP_SILENCE_FALLBACK_MS = 2500L
         private val CMD_SUB = byteArrayOf('A'.code.toByte(), 'G'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
         private val CMD_UNSUB = byteArrayOf('A'.code.toByte(), 'G'.code.toByte(), 'V'.code.toByte(), '0'.code.toByte())
+        private val CMD_AUDIO_SUB = byteArrayOf('A'.code.toByte(), 'G'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
+        private val CMD_AUDIO_UNSUB = byteArrayOf('A'.code.toByte(), 'G'.code.toByte(), 'A'.code.toByte(), '0'.code.toByte())
     }
 
     data class UdpStatsSnapshot(
@@ -115,6 +118,21 @@ class UdpVideoReceiver(
     @Volatile private var rxThread: Thread? = null
     @Volatile private var hbThread: Thread? = null
     @Volatile private var udpFlowing = false
+    @Volatile var audioEnabled: Boolean = true
+
+    fun sendAudioToggleNow(enabled: Boolean) {
+        audioEnabled = enabled
+        val sock = socket ?: return
+        val addr = peerAddr ?: return
+        val cmd = if (enabled) CMD_AUDIO_SUB else CMD_AUDIO_UNSUB
+        Thread {
+            try {
+                sock.send(DatagramPacket(cmd, cmd.size, addr, UDP_PORT))
+            } catch (e: Exception) {
+                // Ignore
+            }
+        }.start()
+    }
 
     private val rxFrameCounter = AtomicInteger(0)
     private val fecHealedCounter = AtomicInteger(0)
@@ -181,9 +199,13 @@ class UdpVideoReceiver(
             if (addr == null) return@Thread
             peerAddr = addr
             val pkt = DatagramPacket(CMD_SUB, CMD_SUB.size, addr, UDP_PORT)
+            val audioPkt = DatagramPacket(CMD_AUDIO_SUB, CMD_AUDIO_SUB.size, addr, UDP_PORT)
             while (running && socket === sock) {
                 try {
                     sock.send(pkt)
+                    if (audioEnabled) {
+                        sock.send(audioPkt)
+                    }
                 } catch (e: Exception) {
                     // Retry on next tick
                 }
@@ -261,6 +283,15 @@ class UdpVideoReceiver(
                 if (len <= HEADER_LEN_12) continue
                 val m0 = buf[0]
                 val m1 = buf[1]
+                // Fast-path: `"AGA1"` low-latency WASAPI IMA-ADPCM audio frame on same UDP 5002 port!
+                if (len >= 19 && m0 == 'A'.code.toByte() && m1 == 'G'.code.toByte() &&
+                    buf[2] == 'A'.code.toByte() && buf[3] == '1'.code.toByte()
+                ) {
+                    if (audioEnabled) {
+                        onAudioPacket(buf, len)
+                    }
+                    continue
+                }
                 val isAi = (m0 == 'A'.code.toByte() && m1 == 'I'.code.toByte())
                 val isAg = (m0 == 'A'.code.toByte() && m1 == 'G'.code.toByte())
                 if (!isAi && !isAg) continue
@@ -358,6 +389,7 @@ class UdpVideoReceiver(
                     try {
                         val addr = InetAddress.getByName(hostToStop)
                         sock.send(DatagramPacket(CMD_UNSUB, CMD_UNSUB.size, addr, UDP_PORT))
+                        sock.send(DatagramPacket(CMD_AUDIO_UNSUB, CMD_AUDIO_UNSUB.size, addr, UDP_PORT))
                     } catch (e: Exception) {
                         // Best-effort unsubscribe
                     } finally {

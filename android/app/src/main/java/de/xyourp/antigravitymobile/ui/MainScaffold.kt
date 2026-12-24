@@ -99,6 +99,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val cameraLookMode by screenVm.cameraLookMode.collectAsStateWithLifecycle()
     val gameLibrary by screenVm.gameLibrary.collectAsStateWithLifecycle()
     val gameProfile by screenVm.gameProfile.collectAsStateWithLifecycle()
+    val audioEnabled by screenVm.audioEnabled.collectAsStateWithLifecycle()
     val screenAuto by screenVm.autoRefresh.collectAsStateWithLifecycle()
     val cursorSize by screenVm.cursorSize.collectAsStateWithLifecycle()
     val cursorAlpha by screenVm.cursorAlpha.collectAsStateWithLifecycle()
@@ -291,6 +292,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     cameraLookMode = cameraLookMode,
                     gameProfile = gameProfile,
                     gameProfiles = gameLibrary.profiles,
+                    audioEnabled = audioEnabled,
                     autoRefresh = screenAuto,
                     cursorSize = cursorSize,
                     cursorAlpha = cursorAlpha,
@@ -322,6 +324,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onCreateGameProfile = { screenVm.createCustomGameProfile() },
                     onDeleteGameProfile = { screenVm.deleteGameProfile(it) },
                     onResetGameProfile = { screenVm.resetActiveGameProfile() },
+                    onToggleAudio = { screenVm.toggleAudio() },
                     onKeyHold = { key, down -> screenVm.keyHold(key, down) },
                     onRelMove = { dx, dy -> screenVm.relMove(dx, dy) },
                     onRelButton = { btn, down -> screenVm.relButton(btn, down) },

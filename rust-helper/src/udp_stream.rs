@@ -100,6 +100,14 @@ pub fn spawn(
     log::info!("direct UDP H.264 + Interleaved Burst-Proof XOR FEC listening on 0.0.0.0:{port}");
 
     let peers: Arc<Mutex<Vec<UdpPeer>>> = Arc::new(Mutex::new(Vec::new()));
+    #[cfg(windows)]
+    let audio_peers: Arc<Mutex<Vec<crate::audio_stream::AudioPeer>>> =
+        Arc::new(Mutex::new(Vec::new()));
+
+    #[cfg(windows)]
+    if let Ok(audio_sock) = sock.try_clone() {
+        crate::audio_stream::spawn(audio_sock, audio_peers.clone());
+    }
 
     let rx_sock = match sock.try_clone() {
         Ok(s) => s,
@@ -109,6 +117,8 @@ pub fn spawn(
         }
     };
     let rx_peers = peers.clone();
+    #[cfg(windows)]
+    let rx_audio_peers = audio_peers.clone();
     let rx_active_flag = udp_active_flag.clone();
     std::thread::Builder::new()
         .name("udp-video-rx".into())
@@ -138,6 +148,32 @@ pub fn spawn(
                                 list.retain(|p| p.addr != src);
                                 rx_active_flag.store(!list.is_empty(), Ordering::Relaxed);
                                 log::info!("UDP H.264+InterleavedFEC viewer detached: {src}");
+                            }
+                            #[cfg(windows)]
+                            if let Ok(mut alist) = rx_audio_peers.lock() {
+                                alist.retain(|p| p.addr != src);
+                            }
+                        } else if tag == b"AGA1" {
+                            #[cfg(windows)]
+                            {
+                                let now = Instant::now();
+                                if let Ok(mut alist) = rx_audio_peers.lock() {
+                                    alist.retain(|p| p.expires_at > now);
+                                    if let Some(ex) = alist.iter_mut().find(|p| p.addr == src) {
+                                        ex.expires_at = now + PEER_TTL;
+                                    } else {
+                                        log::info!("UDP WASAPI audio subscriber attached: {src}");
+                                        alist.push(crate::audio_stream::AudioPeer {
+                                            addr: src,
+                                            expires_at: now + PEER_TTL,
+                                        });
+                                    }
+                                }
+                            }
+                        } else if tag == b"AGA0" {
+                            #[cfg(windows)]
+                            if let Ok(mut alist) = rx_audio_peers.lock() {
+                                alist.retain(|p| p.addr != src);
                             }
                         } else if tag == b"AGRM" && n >= 8 {
                             let authorized = rx_peers

@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -115,6 +117,7 @@ fun ScreenScreen(
     cameraLookMode: Boolean = false,
     gameProfile: GameOverlayProfile,
     gameProfiles: List<GameOverlayProfile> = defaultGameProfiles(),
+    audioEnabled: Boolean = true,
     autoRefresh: Boolean,
     cursorSize: Int,
     cursorAlpha: Float,
@@ -146,6 +149,7 @@ fun ScreenScreen(
     onCreateGameProfile: () -> Unit = {},
     onDeleteGameProfile: (String) -> Unit = {},
     onResetGameProfile: () -> Unit = {},
+    onToggleAudio: () -> Unit = {},
     onKeyHold: (String, Boolean) -> Unit,
     onRelMove: (Int, Int) -> Unit,
     onRelButton: (String, Boolean) -> Unit,
@@ -1089,6 +1093,17 @@ fun ScreenScreen(
                                 }
                             }
                             OverlayChip(label = streamPreset.shortLabel) { onCycleStreamPreset() }
+                            IconButton(
+                                onClick = onToggleAudio,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    if (audioEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                    if (audioEnabled) "关闭电脑声音" else "开启电脑声音",
+                                    tint = if (audioEnabled) Color(0xFF34D399) else Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val next = !gameMode

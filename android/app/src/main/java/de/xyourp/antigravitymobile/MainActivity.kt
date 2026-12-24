@@ -5,12 +5,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import de.xyourp.antigravitymobile.ui.AppRoot
+import de.xyourp.antigravitymobile.ui.screen.HardwareGamepadBus
 import de.xyourp.antigravitymobile.ui.theme.AntigravityTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -49,6 +52,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleDeepLink(intent)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (HardwareGamepadBus.keyHandler?.invoke(event) == true) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (HardwareGamepadBus.motionHandler?.invoke(event) == true) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun handleDeepLink(intent: Intent?) {

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.ApiClient
 import de.xyourp.antigravitymobile.net.MonitorInfo
+import de.xyourp.antigravitymobile.net.UdpAudioPlayer
 import de.xyourp.antigravitymobile.net.UdpVideoReceiver
 import de.xyourp.antigravitymobile.net.VideoPacket
 import kotlinx.serialization.encodeToString
@@ -43,13 +44,33 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     /** Hardware H.264 Annex-B video stream packets from desktop-helper (direct UDP 5002 or WS fallback). */
     val videoPackets: SharedFlow<VideoPacket> = repo.socket.video
 
+    private val audioPlayer = UdpAudioPlayer()
+
+    private val _audioEnabled = MutableStateFlow(true)
+    val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
+
     private val udpReceiver = UdpVideoReceiver(
         onVideoPacket = { pkt -> repo.socket.emitExternalVideo(pkt) },
         onUdpStateChanged = { active ->
             repo.socket.udpVideoActive = active
             repo.socket.send("""{"action":"udp_active","active":$active}""")
         },
+        onAudioPacket = { buf, len -> audioPlayer.enqueue(buf, len) },
     )
+
+    private val hardwareGamepad = HardwareGamepadController(
+        scope = viewModelScope,
+        onKeyHold = { key, down -> keyHold(key, down) },
+        onRelMove = { dx, dy -> relMove(dx, dy) },
+        onRelButton = { btn, down -> relButton(btn, down) },
+        sensitivityProvider = { _gameProfile.value.cameraSensitivity },
+    )
+
+    // Auto LAN vs Remote (5G/Tailscale) quality memory: LAN defaults to crisp 超清 11M HEVC,
+    // outside Tailscale/5G automatically switches to smooth 省流 720p30 — manual tweaks remembered per tier!
+    private var preferredLanPreset = StreamQualityPreset.STREAM_60_HD
+    private var preferredRemotePreset = StreamQualityPreset.STREAM_30_SAVER
+    private var lastNetworkWasLan: Boolean? = null
 
     // Event-driven 60Hz camera delta coalescer: sleeps at 0.00% CPU when not swiping camera,
     // wakes instantly on finger move and sends 8-byte direct UDP 5002 packets every 16ms!
@@ -186,6 +207,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         viewModelScope.launch {
             repo.socket.connected.collect { isConn ->
                 if (isConn && _active.value) {
+                    applyAutoNetworkPreset()
                     pushStreamConfig(_streamPreset.value)
                     updateWatching()
                     loadMonitors()
@@ -237,8 +259,52 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
+    private fun isLanHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.startsWith("127.")) return true
+        if (h.startsWith("192.168.") || h.startsWith("10.")) return true
+        if (h.startsWith("172.")) {
+            val second = h.split('.').getOrNull(1)?.toIntOrNull() ?: return false
+            return second in 16..31
+        }
+        // 100.64.0.0/10 (Tailscale CGNAT) and public IPs/domains are treated as remote WAN!
+        return false
+    }
+
+    private fun applyAutoNetworkPreset() {
+        val host = repo.socket.currentHost()
+        if (host.isBlank()) return
+        val isLan = isLanHost(host)
+        if (lastNetworkWasLan != isLan) {
+            lastNetworkWasLan = isLan
+            val target = if (isLan) preferredLanPreset else preferredRemotePreset
+            if (_streamPreset.value != target) {
+                _streamPreset.value = target
+                if (target.codec != "h264") _liveFps.value = 0
+            }
+        }
+    }
+
+    fun toggleAudio() {
+        val next = !_audioEnabled.value
+        _audioEnabled.value = next
+        udpReceiver.sendAudioToggleNow(next)
+        if (next && _active.value && _auto.value && _streamPreset.value.codec == "h264") {
+            audioPlayer.start()
+        } else {
+            audioPlayer.stop()
+        }
+    }
+
     fun setActive(b: Boolean) {
         _active.value = b
+        if (b) {
+            applyAutoNetworkPreset()
+            hardwareGamepad.attach()
+        } else {
+            hardwareGamepad.detach()
+            _liveFps.value = 0
+        }
         updateWatching()
         if (b) {
             pushStreamConfig(_streamPreset.value)
@@ -247,13 +313,15 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 delay(1500)
                 if (_active.value && _monitors.value.size <= 1) loadMonitors()
             }
-        } else {
-            _liveFps.value = 0
         }
     }
 
     fun setStreamPreset(preset: StreamQualityPreset) {
         _streamPreset.value = preset
+        val host = repo.socket.currentHost()
+        if (host.isNotBlank()) {
+            if (isLanHost(host)) preferredLanPreset = preset else preferredRemotePreset = preset
+        }
         if (preset.codec != "h264") _liveFps.value = 0
         pushStreamConfig(preset)
         updateWatching()
@@ -460,14 +528,19 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.send(if (watching) """{"action":"watch_screen"}""" else """{"action":"unwatch_screen"}""")
         val wantUdp = watching && _streamPreset.value.codec == "h264"
         if (wantUdp) {
+            udpReceiver.audioEnabled = _audioEnabled.value
+            if (_audioEnabled.value) audioPlayer.start() else audioPlayer.stop()
             val host = repo.socket.currentHost()
             if (host.isNotBlank()) udpReceiver.start(host)
         } else {
+            audioPlayer.stop()
             udpReceiver.stop()
         }
     }
 
     override fun onCleared() {
+        hardwareGamepad.detach()
+        audioPlayer.stop()
         udpReceiver.stop()
         super.onCleared()
     }
