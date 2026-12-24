@@ -23,6 +23,8 @@ data class VirtualControlItem(
     val sizeDp: Float = 56f,
     /** Accent hex string for visual grouping (e.g. "#3B82F6", "#F59E0B") */
     val accentHex: String = "#38BDF8",
+    /** If true, stays visible even when `hideOnFreeCursor` hides exploration buttons in HSR combat/UI. */
+    val keepVisibleInUi: Boolean = false,
 )
 
 @Serializable
@@ -32,6 +34,8 @@ data class GameOverlayProfile(
     val icon: String = "⚔️",
     val opacity: Float = 0.72f,
     val cameraSensitivity: Float = 1.35f,
+    /** Auto-hides exploration buttons whenever PC cursor is free (e.g. HSR turn-based combat / menus / Simulated Universe!). */
+    val hideOnFreeCursor: Boolean = false,
     val items: List<VirtualControlItem> = genshinPreset().items,
 )
 
@@ -66,7 +70,18 @@ data class GameProfileLibrary(
     fun normalized(): GameProfileLibrary {
         val byId = LinkedHashMap<String, GameOverlayProfile>()
         for (p in profiles) {
-            if (p.items.isNotEmpty()) byId[p.id] = p
+            if (p.items.isNotEmpty()) {
+                // One-time seamless upgrade for pre-v2.10 Star Rail profiles: enable smart combat UI auto-hide
+                // while keeping all user-customized button positions intact!
+                val upgraded = if (p.id == "hsr" && !p.hideOnFreeCursor && p.items.none { it.keepVisibleInUi }) {
+                    val keepIds = setOf("hsr_auto", "hsr_spd", "hsr_esc")
+                    p.copy(
+                        hideOnFreeCursor = true,
+                        items = p.items.map { it.copy(keepVisibleInUi = it.id in keepIds) },
+                    )
+                } else p
+                byId[upgraded.id] = upgraded
+            }
         }
         for (builtin in defaultGameProfiles()) {
             byId.putIfAbsent(builtin.id, builtin)
@@ -153,25 +168,26 @@ fun starRailPreset(): GameOverlayProfile = GameOverlayProfile(
     icon = "🚂",
     opacity = 0.66f,
     cameraSensitivity = 1.15f,
+    hideOnFreeCursor = true,
     items = listOf(
-        // Left-bottom map exploration joystick + sprint
+        // Left-bottom map exploration joystick + sprint (auto-hidden during turn-based combat & menus!)
         VirtualControlItem("hsr_wasd", "WASD", kind = "joystick", key = "wasd", x = 0.13f, y = 0.72f, sizeDp = 130f, accentHex = "#38BDF8"),
         VirtualControlItem("hsr_sprint", "疾跑", kind = "key", key = "Shift", x = 0.27f, y = 0.80f, sizeDp = 50f, accentHex = "#22C55E"),
 
-        // Top-left clean exploration shortcuts (well-spaced, never crowded)
+        // Top-left clean exploration shortcuts (Esc stays visible in combat/menus!)
         VirtualControlItem("hsr_m", "地图", kind = "key", key = "m", x = 0.08f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA"),
         VirtualControlItem("hsr_alt", "Alt", kind = "key", key = "Alt", x = 0.17f, y = 0.18f, sizeDp = 44f, accentHex = "#CBD5E1"),
-        VirtualControlItem("hsr_esc", "Esc", kind = "key", key = "Escape", x = 0.08f, y = 0.32f, sizeDp = 44f, accentHex = "#F87171"),
+        VirtualControlItem("hsr_esc", "Esc", kind = "key", key = "Escape", x = 0.08f, y = 0.32f, sizeDp = 44f, accentHex = "#F87171", keepVisibleInUi = true),
 
-        // Right-bottom spacious action & turn-based shortcuts (center kept wide open for mouse clicks!)
+        // Right-bottom exploration controls (auto-hidden in combat so HSR native Skill/Basic/Ult UI is 100% clickable!)
         VirtualControlItem("hsr_atk", "攻击", kind = "mouse_left", key = "left", x = 0.86f, y = 0.78f, sizeDp = 68f, accentHex = "#F97316"),
         VirtualControlItem("hsr_e", "秘技/E", kind = "key", key = "e", x = 0.73f, y = 0.78f, sizeDp = 56f, accentHex = "#38BDF8"),
         VirtualControlItem("hsr_space", "确认", kind = "key", key = "Space", x = 0.86f, y = 0.56f, sizeDp = 52f, accentHex = "#FBBF24"),
         VirtualControlItem("hsr_f", "F 交互", kind = "key", key = "f", x = 0.73f, y = 0.58f, sizeDp = 48f, accentHex = "#34D399"),
 
-        // Top-right combat QoL toggles (Auto-Battle V / 2x Speed B)
-        VirtualControlItem("hsr_auto", "自动", kind = "key", key = "v", x = 0.74f, y = 0.24f, sizeDp = 44f, accentHex = "#A78BFA"),
-        VirtualControlItem("hsr_spd", "倍速", kind = "key", key = "b", x = 0.83f, y = 0.24f, sizeDp = 44f, accentHex = "#F59E0B"),
+        // Top-right combat QoL toggles (stay visible during turn-based battle!)
+        VirtualControlItem("hsr_auto", "自动", kind = "key", key = "v", x = 0.74f, y = 0.24f, sizeDp = 44f, accentHex = "#A78BFA", keepVisibleInUi = true),
+        VirtualControlItem("hsr_spd", "倍速", kind = "key", key = "b", x = 0.83f, y = 0.24f, sizeDp = 44f, accentHex = "#F59E0B", keepVisibleInUi = true),
 
         // Far-right party swap / Ultimate burst triggers 1 - 4 (clean vertical spacing)
         VirtualControlItem("hsr_1", "1", kind = "key", key = "1", x = 0.95f, y = 0.16f, sizeDp = 40f, accentHex = "#94A3B8"),
@@ -210,12 +226,13 @@ fun mouseLitePreset(): GameOverlayProfile = GameOverlayProfile(
     icon = "🖱️",
     opacity = 0.60f,
     cameraSensitivity = 1.10f,
+    hideOnFreeCursor = true,
     items = listOf(
         VirtualControlItem("ml_wasd", "WASD", kind = "joystick", key = "wasd", x = 0.12f, y = 0.75f, sizeDp = 118f, accentHex = "#38BDF8"),
         VirtualControlItem("ml_space", "Space", kind = "key", key = "Space", x = 0.89f, y = 0.78f, sizeDp = 56f, accentHex = "#FBBF24"),
         VirtualControlItem("ml_f", "F", kind = "key", key = "f", x = 0.89f, y = 0.58f, sizeDp = 46f, accentHex = "#34D399"),
         VirtualControlItem("ml_alt", "Alt", kind = "key", key = "Alt", x = 0.08f, y = 0.20f, sizeDp = 44f, accentHex = "#CBD5E1"),
-        VirtualControlItem("ml_esc", "Esc", kind = "key", key = "Escape", x = 0.17f, y = 0.20f, sizeDp = 44f, accentHex = "#F87171"),
+        VirtualControlItem("ml_esc", "Esc", kind = "key", key = "Escape", x = 0.17f, y = 0.20f, sizeDp = 44f, accentHex = "#F87171", keepVisibleInUi = true),
     ),
 )
 

@@ -149,21 +149,38 @@ async fn main() {
     // Direct Rust -> Android UDP H.264+FEC streamer + 8-byte UDP RelMove camera receiver (port 5002).
     udp_stream::spawn(hub.frames_tx.subscribe(), hub.input_tx.clone(), hub.udp_active.clone());
 
-    // On Windows, poll OS cursor visibility/clip state every 60ms (~0% CPU) so the phone
-    // automatically knows when a 3D game opens its Map/Menu (cursor free -> 1-finger map drag!)
-    // vs returns to 3D open-world camera (cursor hidden/locked -> 1-finger 3D camera swipe!).
+    // On Windows, poll OS cursor visibility/clip state every 60ms (~0% CPU) AND detect active
+    // foreground game every ~480ms so the phone automatically switches between Genshin / Star Rail
+    // AND automatically enters touch/map/combat mode when cursor is free!
     #[cfg(windows)]
     {
         let events_tx = hub.events_tx.clone();
         tokio::spawn(async move {
-            let mut prev = input::is_cursor_free();
-            let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: prev });
+            let mut prev_cursor = input::is_cursor_free();
+            let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: prev_cursor });
+            let mut prev_game: Option<&'static str> = input::detect_foreground_game();
+            if let Some(g) = prev_game {
+                let _ = events_tx.send(protocol::HelperEvent::GameDetected { profile: g.to_string() });
+            }
+            let mut tick: u32 = 0;
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-                let now = input::is_cursor_free();
-                if now != prev {
-                    prev = now;
-                    let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: now });
+                let now_cursor = input::is_cursor_free();
+                if now_cursor != prev_cursor {
+                    prev_cursor = now_cursor;
+                    let _ = events_tx.send(protocol::HelperEvent::CursorMode { free: now_cursor });
+                }
+                tick = tick.wrapping_add(1);
+                if tick % 8 == 0 {
+                    if let Some(g) = input::detect_foreground_game() {
+                        if prev_game != Some(g) {
+                            prev_game = Some(g);
+                            log::info!("foreground game detected -> auto-profile: {g}");
+                            let _ = events_tx.send(protocol::HelperEvent::GameDetected {
+                                profile: g.to_string(),
+                            });
+                        }
+                    }
                 }
             }
         });

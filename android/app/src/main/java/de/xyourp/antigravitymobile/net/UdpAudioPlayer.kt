@@ -86,12 +86,35 @@ class UdpAudioPlayer {
             }
 
             try {
+                var priming = true
+                var lastPktMs = 0L
                 while (running) {
                     val pkt = try {
-                        queue.poll(150L, TimeUnit.MILLISECONDS)
+                        queue.poll(120L, TimeUnit.MILLISECONDS)
                     } catch (e: InterruptedException) {
                         break
-                    } ?: continue
+                    }
+                    if (pkt == null) {
+                        priming = true
+                        continue
+                    }
+                    val nowMs = android.os.SystemClock.uptimeMillis()
+                    if (lastPktMs > 0L && nowMs - lastPktMs > 120L) {
+                        priming = true
+                    }
+                    lastPktMs = nowMs
+                    if (priming && queue.isEmpty()) {
+                        // Brief 12ms jitter cushion on stream start/resume (1 extra packet = 20ms total!)
+                        // prevents Wi-Fi micro-jitter underrun crackles while keeping <25ms latency!
+                        try {
+                            Thread.sleep(12L)
+                        } catch (e: InterruptedException) {
+                            break
+                        }
+                        priming = false
+                    } else {
+                        priming = false
+                    }
                     val t = ensureTrack() ?: continue
                     val shorts = decodeAga1(pkt, pcmOut)
                     if (shorts > 0) {

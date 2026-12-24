@@ -279,7 +279,7 @@ fn run_wasapi_session(sock: &UdpSocket, peers: &Arc<Mutex<Vec<AudioPeer>>>) -> R
             }
 
             while ring.len() >= FRAME_PAIRS {
-                let chunk: Vec<(i16, i16)> = ring.drain(..FRAME_PAIRS).collect();
+                let mut chunk: Vec<(i16, i16)> = ring.drain(..FRAME_PAIRS).collect();
                 let is_all_quiet = chunk.iter().all(|&(l, r)| l.abs() < 6 && r.abs() < 6);
                 if is_all_quiet {
                     silent_frames = silent_frames.saturating_add(1);
@@ -288,6 +288,18 @@ fn run_wasapi_session(sock: &UdpSocket, peers: &Arc<Mutex<Vec<AudioPeer>>>) -> R
                         continue;
                     }
                 } else {
+                    if silent_frames > 50 {
+                        // Gentle 5ms linear fade-in on wake from silence (prevents speaker pop/click!)
+                        let ramp = 240usize.min(chunk.len());
+                        for i in 0..ramp {
+                            let gain = i as i32;
+                            let (l, r) = chunk[i];
+                            chunk[i] = (
+                                ((l as i32 * gain) / ramp as i32) as i16,
+                                ((r as i32 * gain) / ramp as i32) as i16,
+                            );
+                        }
+                    }
                     silent_frames = 0;
                 }
 

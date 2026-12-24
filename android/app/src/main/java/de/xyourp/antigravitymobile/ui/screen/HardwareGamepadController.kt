@@ -36,6 +36,7 @@ class HardwareGamepadController(
     private val onRelMove: (Int, Int) -> Unit,
     private val onRelButton: (String, Boolean) -> Unit,
     private val sensitivityProvider: () -> Float = { 1.35f },
+    private val profileIdProvider: () -> String = { "genshin" },
 ) {
     private val heldKeys = HashSet<String>()
     private val heldMouse = HashSet<String>()
@@ -115,19 +116,20 @@ class HardwareGamepadController(
         }
         if (down && event.repeatCount > 0) return true
 
+        val isHsr = profileIdProvider() == "hsr"
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> setKey("Space", down)
-            KeyEvent.KEYCODE_BUTTON_B -> setMouse("right", down)
-            KeyEvent.KEYCODE_BUTTON_X -> setMouse("left", down)
+            KeyEvent.KEYCODE_BUTTON_B -> if (isHsr) setKey("Escape", down) else setMouse("right", down)
+            KeyEvent.KEYCODE_BUTTON_X -> if (isHsr) setKey("q", down) else setMouse("left", down)
             KeyEvent.KEYCODE_BUTTON_Y -> setKey("e", down)
             KeyEvent.KEYCODE_BUTTON_L1 -> setKey("Shift", down)
-            KeyEvent.KEYCODE_BUTTON_R1 -> setKey("q", down)
-            KeyEvent.KEYCODE_BUTTON_L2 -> setMouse("right", down)
+            KeyEvent.KEYCODE_BUTTON_R1 -> if (isHsr) setKey("v", down) else setKey("q", down)
+            KeyEvent.KEYCODE_BUTTON_L2 -> if (isHsr) setKey("b", down) else setMouse("right", down)
             KeyEvent.KEYCODE_BUTTON_R2 -> setMouse("left", down)
             KeyEvent.KEYCODE_BUTTON_START -> setKey("Escape", down)
             KeyEvent.KEYCODE_BUTTON_SELECT -> setKey("m", down)
             KeyEvent.KEYCODE_BUTTON_THUMBL -> setKey("f", down)
-            KeyEvent.KEYCODE_BUTTON_THUMBR -> setKey("v", down)
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> if (isHsr) setKey("Alt", down) else setKey("v", down)
             KeyEvent.KEYCODE_DPAD_UP -> setKey("1", down)
             KeyEvent.KEYCODE_DPAD_RIGHT -> setKey("2", down)
             KeyEvent.KEYCODE_DPAD_DOWN -> setKey("3", down)
@@ -183,7 +185,7 @@ class HardwareGamepadController(
         val newR2 = rt > 0.45f
         if (newL2 != l2Held) {
             l2Held = newL2
-            setMouse("right", newL2)
+            if (profileIdProvider() == "hsr") setKey("b", newL2) else setMouse("right", newL2)
         }
         if (newR2 != r2Held) {
             r2Held = newR2

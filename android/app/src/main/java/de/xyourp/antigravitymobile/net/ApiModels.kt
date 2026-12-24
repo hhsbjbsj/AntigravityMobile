@@ -461,6 +461,7 @@ data class MonitorsResponse(
     val elevated: Boolean? = null,
     val keepAwake: Boolean? = null,
     val cursorFree: Boolean? = null,
+    val detectedGame: String? = null,
     val helperVersion: String? = null,
     val encoder: String? = null,
     val authorized: Boolean? = null,

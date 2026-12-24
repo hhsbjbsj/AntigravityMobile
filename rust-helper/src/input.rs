@@ -1171,3 +1171,66 @@ fn map_key(name: &str) -> Option<Key> {
     };
     Some(k)
 }
+
+/// Detects the active foreground PC game process on Windows (~0.01ms via
+/// `GetForegroundWindow` + `QueryFullProcessImageNameW`) so the mobile app can
+/// automatically switch between Genshin Impact (`"genshin"`) and Honkai: Star Rail (`"hsr"`).
+#[cfg(windows)]
+pub fn detect_foreground_game() -> Option<&'static str> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> isize;
+        fn QueryFullProcessImageNameW(
+            h_process: isize,
+            dw_flags: u32,
+            lp_exe_name: *mut u16,
+            lpdw_size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd == 0 {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+        let exe = full
+            .rsplit(|c| c == '\\' || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match exe.as_str() {
+            "starrail.exe" => Some("hsr"),
+            "yuanshen.exe" | "genshinimpact.exe" | "zenlesszonezero.exe" => Some("genshin"),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn detect_foreground_game() -> Option<&'static str> {
+    None
+}

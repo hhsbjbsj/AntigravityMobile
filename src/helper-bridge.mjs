@@ -33,6 +33,7 @@ let pairingCode = null;
 let elevated = false;
 let keepAwake = true;
 let cursorFree = false;
+let detectedGame = null;
 let helperVersion = null;
 let encoderName = null;
 let latestFrame = null; // last JPEG Buffer, for instant first paint on idle desktops
@@ -102,6 +103,9 @@ function connect() {
                 } else if (msg.event === 'cursorMode') {
                     cursorFree = Boolean(msg.free);
                     helperEvents.emit('cursor_mode', { free: cursorFree });
+                } else if (msg.event === 'gameDetected' && typeof msg.profile === 'string') {
+                    detectedGame = msg.profile;
+                    helperEvents.emit('game_detected', { profile: detectedGame });
                 }
             } catch (e) { /* ignore malformed control msg */ }
         }
@@ -199,6 +203,7 @@ export function isConnected() { return connected; }
 export function isElevated() { return elevated; }
 export function isKeepAwake() { return keepAwake; }
 export function isCursorFree() { return cursorFree; }
+export function getDetectedGame() { return detectedGame; }
 export function getHelperVersion() { return helperVersion; }
 export function getEncoderName() { return encoderName; }
 export function getGeometry() { return geometry; }

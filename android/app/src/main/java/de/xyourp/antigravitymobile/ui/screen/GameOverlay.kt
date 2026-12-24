@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -179,6 +180,18 @@ fun GameOverlay(
         joyKnobState.value = Offset.Zero
     }
 
+    // Smart HSR / Mouse-Lite UI mode: when PC cursor is free (turn-based combat, Simulated Universe,
+    // menus, dialogue), hide exploration buttons so native game UI is 100% unobstructed & clickable!
+    val uiFreeMode = !editing && profile.hideOnFreeCursor && autoMapDrag
+    val latestUiFreeMode by rememberUpdatedState(uiFreeMode)
+
+    LaunchedEffect(uiFreeMode) {
+        if (uiFreeMode) {
+            // Release any held exploration keys (e.g. WASD/Shift) cleanly on combat/menu entry!
+            releaseAllHeld()
+        }
+    }
+
     DisposableEffect(editing) {
         if (editing) releaseAllHeld()
         onDispose { releaseAllHeld() }
@@ -188,9 +201,10 @@ fun GameOverlay(
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        // ── VISUAL LAYER: Render all virtual buttons & joystick FIRST (lightweight Box, never
+        // ── VISUAL LAYER: Render all visible virtual buttons & joystick FIRST (lightweight Box, never
         //    Material3 Surface, so play-mode touches are NEVER swallowed!) ──
-        profile.items.forEach { item ->
+        val visibleItems = if (uiFreeMode) profile.items.filter { it.keepVisibleInUi } else profile.items
+        visibleItems.forEach { item ->
             val sizeDp = item.sizeDp.dp
             val sizePx = with(density) { sizeDp.toPx() }
             val leftPx = (item.x * widthPx - sizePx / 2f).roundToInt()
@@ -369,7 +383,8 @@ fun GameOverlay(
                         }
 
                         fun hitTest(pos: Offset): VirtualControlItem? {
-                            val items = latestProfile.items
+                            val rawItems = latestProfile.items
+                            val items = if (latestUiFreeMode) rawItems.filter { it.keepVisibleInUi } else rawItems
                             var bestBtn: VirtualControlItem? = null
                             var bestDist = Float.MAX_VALUE
                             for (item in items) {
@@ -615,6 +630,9 @@ fun GameOverlay(
                                 selectedEditId = null
                                 onDeleteProfile(profile.id)
                             }
+                        }
+                        EditorPill(if (profile.hideOnFreeCursor) "👁 界面自动隐藏:开" else "👁 界面自动隐藏:关") {
+                            onProfileChange(profile.copy(hideOnFreeCursor = !profile.hideOnFreeCursor))
                         }
                         EditorPill("➕ 加按键") {
                             val newId = "custom_${System.currentTimeMillis() % 100000}"

@@ -64,7 +64,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         onRelMove = { dx, dy -> relMove(dx, dy) },
         onRelButton = { btn, down -> relButton(btn, down) },
         sensitivityProvider = { _gameProfile.value.cameraSensitivity },
+        profileIdProvider = { _gameProfile.value.id },
     )
+
+    private var lastAutoDetectedGame: String? = null
 
     // Auto LAN vs Remote (5G/Tailscale) quality memory: LAN defaults to crisp 超清 11M HEVC,
     // outside Tailscale/5G automatically switches to smooth 省流 720p30 — manual tweaks remembered per tier!
@@ -169,6 +172,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                         msg.data?.jsonObject?.get("free")?.jsonPrimitive?.booleanOrNull
                     }.getOrNull()
                     if (free != null) _cursorFree.value = free
+                }
+                "game_detected" -> {
+                    val prof = runCatching {
+                        msg.data?.jsonObject?.get("profile")?.jsonPrimitive?.content
+                    }.getOrNull()
+                    if (!prof.isNullOrBlank()) applyAutoDetectedGame(prof)
                 }
                 "input_rejected" -> {
                     _inputAuthorized.value = false
@@ -363,6 +372,14 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
+    private fun applyAutoDetectedGame(profileId: String) {
+        if (lastAutoDetectedGame == profileId) return
+        lastAutoDetectedGame = profileId
+        if (_gameProfile.value.id != profileId && _gameLibrary.value.profiles.any { it.id == profileId }) {
+            selectGameProfile(profileId)
+        }
+    }
+
     fun selectGameProfile(profileId: String) {
         val nextLib = _gameLibrary.value.withActiveId(profileId)
         _gameLibrary.value = nextLib
@@ -481,6 +498,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                 _helperVersion.value = resp.helperVersion
                 _activeEncoder.value = resp.encoder
                 if (resp.cursorFree != null) _cursorFree.value = resp.cursorFree
+                if (!resp.detectedGame.isNullOrBlank()) applyAutoDetectedGame(resp.detectedGame)
                 if (resp.platform != null) {
                     _hostPlatform.value = resp.platform
                 }

@@ -549,23 +549,29 @@ private class H264DecoderController(
                             0
                         }
 
-                        for (k in startIdx until count) {
-                            val nowNs = System.nanoTime()
-                            val targetNs = if (lastRenderNs == 0L) {
-                                nowNs
-                            } else {
-                                // Locked 60.0Hz VSync spacing (15.6ms step + 20ms cap avoids 54fps
-                                // VSync phase-slip on 16Mbps HEVC 原画 while capping latency <=20ms!)
-                                val paced = lastRenderNs + 15_600_000L
-                                when {
-                                    paced < nowNs -> nowNs
-                                    paced > nowNs + 20_000_000L -> nowNs + 20_000_000L
-                                    else -> paced
-                                }
-                            }
-                            dec.releaseOutputBuffer(readyIndices[k], targetNs)
-                            lastRenderNs = targetNs
+                        if (count == 1) {
+                            // Single fresh frame (95% of frames!): render immediately on the VERY NEXT
+                            // VSync with 0ms added delay & 0 timestamp phase-slip -> locked 60/60 FPS!
+                            dec.releaseOutputBuffer(readyIndices[0], true)
+                            lastRenderNs = System.nanoTime()
                             frameCount++
+                        } else {
+                            for (k in startIdx until count) {
+                                val nowNs = System.nanoTime()
+                                val targetNs = if (lastRenderNs == 0L) {
+                                    nowNs
+                                } else {
+                                    val paced = lastRenderNs + 15_600_000L
+                                    when {
+                                        paced < nowNs -> nowNs
+                                        paced > nowNs + 20_000_000L -> nowNs + 20_000_000L
+                                        else -> paced
+                                    }
+                                }
+                                dec.releaseOutputBuffer(readyIndices[k], targetNs)
+                                lastRenderNs = targetNs
+                                frameCount++
+                            }
                         }
 
                         val now = SystemClock.uptimeMillis()

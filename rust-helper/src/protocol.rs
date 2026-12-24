@@ -114,4 +114,7 @@ pub enum HelperEvent {
     /// Emitted within 60ms whenever the OS cursor transitions between hidden/locked
     /// (3D game camera mode, `free = false`) and visible/unlocked (Map/Menu/UI, `free = true`).
     CursorMode { free: bool },
+    /// Emitted when a supported PC game becomes the foreground window (`"genshin"` | `"hsr"`),
+    /// so the phone can automatically switch to that game's saved keymap profile!
+    GameDetected { profile: String },
 }
