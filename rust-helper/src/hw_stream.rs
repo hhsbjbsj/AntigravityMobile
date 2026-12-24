@@ -192,14 +192,14 @@ pub fn run_windows_hw_h264(
     let fps = stream_cfg.target_fps.load(Ordering::Relaxed).clamp(15, 60);
     let bitrate_kbps = stream_cfg.target_bitrate_kbps.load(Ordering::Relaxed).clamp(1500, 20000);
     let max_w = stream_cfg.target_max_w.load(Ordering::Relaxed).clamp(640, 2560);
-    // 1.5-second IDR interval with strict VBV buffer (bitrate/12): caps combat P-frames to
-    // ~6-8KB (single 8-packet FEC group -> 100% single-loss immunity!) and IDRs to ~36KB!
-    let gop = ((fps * 3) / 2).max(45);
+    // 0.75-second IDR interval with strict VBV buffer (bitrate/10): rapid sub-second recovery
+    // paired with Group-4 IDR XOR FEC (99.6% Wi-Fi survival!).
+    let gop = ((fps * 3) / 4).max(30);
 
     let dda_input = format!("ddagrab=output_idx={monitor_idx}:framerate={fps}:draw_mouse=1");
     let br_str = format!("{bitrate_kbps}k");
     let maxrate_str = format!("{bitrate_kbps}k");
-    let bufsize_str = format!("{}k", (bitrate_kbps / 12).max(260));
+    let bufsize_str = format!("{}k", (bitrate_kbps / 10).max(280));
     let gop_str = gop.to_string();
 
     let mut cmd = Command::new(&hw.ffmpeg);

@@ -144,7 +144,7 @@ async fn main() {
     }
 
     // Direct Rust -> Android UDP H.264+FEC streamer + 8-byte UDP RelMove camera receiver (port 5002).
-    udp_stream::spawn(hub.frames_tx.subscribe(), hub.input_tx.clone());
+    udp_stream::spawn(hub.frames_tx.subscribe(), hub.input_tx.clone(), hub.udp_active.clone());
 
     // On Windows, poll OS cursor visibility/clip state every 60ms (~0% CPU) so the phone
     // automatically knows when a 3D game opens its Map/Menu (cursor free -> 1-finger map drag!)

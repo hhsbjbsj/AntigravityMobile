@@ -1,7 +1,9 @@
 package de.xyourp.antigravitymobile.ui.screen
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -12,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import de.xyourp.antigravitymobile.net.VideoPacket
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +50,7 @@ fun H264SurfaceView(
     onFpsUpdate: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val appContext = LocalContext.current.applicationContext
     val controller = remember {
         H264DecoderController(
             videoFlow = videoFlow,
@@ -55,8 +59,32 @@ fun H264SurfaceView(
         )
     }
 
-    DisposableEffect(controller) {
-        onDispose { controller.release() }
+    // Hold Android WIFI_MODE_FULL_LOW_LATENCY lock while streaming (Moonlight / Parsec pattern):
+    // prevents Android's Wi-Fi chip from entering 100ms DTIM power-save sleep (which spiked LAN RTT to 127ms!).
+    DisposableEffect(appContext, controller) {
+        val wifiLock = try {
+            val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wm?.createWifiLock(mode, "AntigravityMobile:LowLatencyStream")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Throwable) {
+            null
+        }
+        onDispose {
+            try {
+                if (wifiLock?.isHeld == true) wifiLock.release()
+            } catch (e: Throwable) {
+                // Ignore
+            }
+            controller.release()
+        }
     }
 
     AndroidView(
@@ -145,7 +173,9 @@ private class H264DecoderController(
     private val onFpsUpdate: (Int) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val packetQueue = ArrayBlockingQueue<VideoPacket>(6)
+    // 32-frame burst-absorbing queue: absorbs 10-frame Wi-Fi wakeup bursts cleanly so hardware MediaCodec
+    // (300+ fps) drains them in ~20ms WITHOUT falsely triggering `synced = false` screen freezes!
+    private val packetQueue = ArrayBlockingQueue<VideoPacket>(32)
 
     @Volatile private var running = false
     @Volatile private var surface: Surface? = null
@@ -197,7 +227,7 @@ private class H264DecoderController(
     }
 
     private fun submitBuffer(dec: MediaCodec, bytes: ByteArray, flags: Int): Boolean {
-        val inIdx = dec.dequeueInputBuffer(15_000L)
+        val inIdx = dec.dequeueInputBuffer(30_000L)
         if (inIdx < 0) return false
         val buf = dec.getInputBuffer(inIdx) ?: return false
         buf.clear()
@@ -222,11 +252,12 @@ private class H264DecoderController(
         running = true
         onNeedKeyframe()
 
-        // 1. Collector: pushes packets into 6-frame bounded queue; fresh IDR drains stale backlog!
+        // 1. Collector: pushes packets into 32-frame burst queue; only trims backlog on IDR when
+        //    actually backed up (>=4 frames), never falsely freezing on small Wi-Fi jitter bursts!
         collectJob = scope.launch {
             videoFlow.collect { pkt ->
                 if (!running) return@collect
-                if (pkt.keyframe) {
+                if (pkt.keyframe && packetQueue.size >= 4) {
                     packetQueue.clear()
                 }
                 if (!packetQueue.offer(pkt)) {

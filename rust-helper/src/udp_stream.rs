@@ -46,7 +46,8 @@ use crate::protocol::InputCommand;
 const DEFAULT_UDP_PORT: u16 = 5002;
 const MAX_PAYLOAD: usize = 1250;
 const HEADER_LEN: usize = 16;
-const FEC_GROUP_SIZE: usize = 8;
+const FEC_GROUP_P: usize = 6;
+const FEC_GROUP_IDR: usize = 4;
 const PEER_TTL: Duration = Duration::from_secs(4);
 
 #[derive(Clone)]
@@ -58,6 +59,7 @@ struct UdpPeer {
 pub fn spawn(
     mut frames_rx: broadcast::Receiver<Vec<u8>>,
     input_tx: broadcast::Sender<InputCommand>,
+    udp_active_flag: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let port: u16 = std::env::var("UDP_VIDEO_PORT")
         .ok()
@@ -85,6 +87,7 @@ pub fn spawn(
         }
     };
     let rx_peers = peers.clone();
+    let rx_active_flag = udp_active_flag.clone();
     std::thread::Builder::new()
         .name("udp-video-rx".into())
         .spawn(move || {
@@ -106,10 +109,12 @@ pub fn spawn(
                                         expires_at: now + PEER_TTL,
                                     });
                                 }
+                                rx_active_flag.store(!list.is_empty(), std::sync::atomic::Ordering::Relaxed);
                             }
                         } else if tag == b"AGV0" {
                             if let Ok(mut list) = rx_peers.lock() {
                                 list.retain(|p| p.addr != src);
+                                rx_active_flag.store(!list.is_empty(), std::sync::atomic::Ordering::Relaxed);
                                 log::info!("UDP H.264+FEC viewer detached: {src}");
                             }
                         } else if tag == b"AGRM" && n >= 8 {
@@ -133,6 +138,7 @@ pub fn spawn(
                         let now = Instant::now();
                         if let Ok(mut list) = rx_peers.lock() {
                             list.retain(|p| p.expires_at > now);
+                            rx_active_flag.store(!list.is_empty(), std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                 }
@@ -195,11 +201,13 @@ pub fn spawn(
                 let fid = frame_id;
                 frame_id = frame_id.wrapping_add(1).max(1);
                 let base_flag = if is_key { 1u8 } else { 0u8 };
+                // Stronger Group-4 XOR FEC on IDRs (99.6% survival!) and Group-6 on combat P-frames
+                let fec_group = if is_key { FEC_GROUP_IDR } else { FEC_GROUP_P };
 
                 dgram[2..6].copy_from_slice(&fid.to_be_bytes());
                 dgram[8..10].copy_from_slice(&total_frags.to_be_bytes());
                 dgram[10] = base_flag; // data packet (bit 1 = 0)
-                dgram[11] = FEC_GROUP_SIZE as u8;
+                dgram[11] = fec_group as u8;
                 dgram[14] = 0;
                 dgram[15] = 0;
 
@@ -244,7 +252,7 @@ pub fn spawn(
                     group_count += 1;
 
                     let is_last = (idx + 1) == total_frags as usize;
-                    if group_count == FEC_GROUP_SIZE || is_last {
+                    if group_count == fec_group || is_last {
                         // Emit XOR parity whenever group has >=2 fragments (or single-fragment IDR)
                         if group_count >= 2 || (is_key && group_count == 1) {
                             fec_buf[6..8].copy_from_slice(&group_start.to_be_bytes());

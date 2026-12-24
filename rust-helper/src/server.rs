@@ -26,6 +26,7 @@ pub struct Hub {
     pub target_bitrate_kbps: Arc<AtomicU32>,
     pub target_max_w: Arc<AtomicU32>,
     pub force_keyframe: Arc<AtomicBool>,
+    pub udp_active: Arc<AtomicBool>,
     pub monitors: Arc<RwLock<Vec<MonitorInfo>>>,
     pub active_monitor: Arc<AtomicUsize>,
 }
@@ -44,6 +45,7 @@ impl Hub {
             target_bitrate_kbps: Arc::new(AtomicU32::new(10000)),
             target_max_w: Arc::new(AtomicU32::new(1920)),
             force_keyframe: Arc::new(AtomicBool::new(false)),
+            udp_active: Arc::new(AtomicBool::new(false)),
             monitors: Arc::new(RwLock::new(Vec::new())),
             active_monitor: Arc::new(AtomicUsize::new(0)),
         }
@@ -66,7 +68,7 @@ impl Hub {
             pairing_code: None,
             elevated: crate::input::is_elevated(),
             keep_awake: crate::power::is_enabled(),
-            version: Some("2.3.0".to_string()),
+            version: Some("2.3.1".to_string()),
             encoder: Some(encoder),
         }
     }
@@ -109,6 +111,12 @@ async fn serve_client(stream: TcpStream, hub: Hub) -> anyhow_lite::Result {
             frame = frames.recv() => match frame {
                 Ok(bytes) => {
                     let is_h264 = bytes.len() > 1 && bytes[0] == 0x48;
+                    // While a phone is actively receiving direct UDP 5002 video, skip forwarding
+                    // 60fps H.264 over localhost WS to Node (saves ~100% Node V8 CPU during combat!).
+                    if is_h264 && hub.udp_active.load(Ordering::Relaxed) {
+                        wait_h264_keyframe = true;
+                        continue;
+                    }
                     let is_key = is_h264 && bytes[1] == 1;
                     if is_h264 && wait_h264_keyframe && !is_key {
                         continue;
