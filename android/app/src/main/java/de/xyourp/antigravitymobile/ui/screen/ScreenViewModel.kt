@@ -208,6 +208,9 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
                         val norm = loadedLib.normalized()
                         _gameLibrary.value = norm
                         _gameProfile.value = norm.activeProfile()
+                        if (norm.schemaVersion != loadedLib.schemaVersion) {
+                            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(norm)) }
+                        }
                     }
                 }
             }

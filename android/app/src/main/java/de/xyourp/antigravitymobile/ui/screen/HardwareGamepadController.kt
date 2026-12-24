@@ -129,7 +129,7 @@ class HardwareGamepadController(
             KeyEvent.KEYCODE_BUTTON_START -> setKey("Escape", down)
             KeyEvent.KEYCODE_BUTTON_SELECT -> setKey("m", down)
             KeyEvent.KEYCODE_BUTTON_THUMBL -> setKey("f", down)
-            KeyEvent.KEYCODE_BUTTON_THUMBR -> if (isHsr) setKey("Alt", down) else setKey("v", down)
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> if (isHsr) setKey("r", down) else setKey("z", down)
             KeyEvent.KEYCODE_DPAD_UP -> setKey("1", down)
             KeyEvent.KEYCODE_DPAD_RIGHT -> setKey("2", down)
             KeyEvent.KEYCODE_DPAD_DOWN -> setKey("3", down)
