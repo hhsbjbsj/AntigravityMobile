@@ -83,10 +83,15 @@ private fun parseAccent(hex: String): Color = runCatching {
 @Composable
 fun GameOverlay(
     profile: GameOverlayProfile,
+    allProfiles: List<GameOverlayProfile> = defaultGameProfiles(),
     editing: Boolean,
     autoMapDrag: Boolean = false,
     contentAspect: Float = 16f / 9f,
     onProfileChange: (GameOverlayProfile) -> Unit,
+    onSelectProfile: (String) -> Unit = {},
+    onCreateProfile: () -> Unit = {},
+    onDeleteProfile: (String) -> Unit = {},
+    onResetProfile: () -> Unit = {},
     onFinishEditing: () -> Unit,
     onKeyHold: (key: String, down: Boolean) -> Unit,
     onRelMove: (dx: Int, dy: Int) -> Unit,
@@ -539,7 +544,11 @@ fun GameOverlay(
                                                 latestOnMouseAbs("mouseReleased", normX(pos.x), normY(pos.y), "left")
                                                 camDragActive = false
                                             } else if (!camMoved && (change.uptimeMillis - camStartMs) < 250L) {
-                                                latestOnTap(normX(camStartPos.x), normY(camStartPos.y))
+                                                // Ultra-low-latency <3ms WebSocket click (instant enemy/skill/map tap in HSR & Genshin!)
+                                                val tx = normX(camStartPos.x)
+                                                val ty = normY(camStartPos.y)
+                                                latestOnMouseAbs("mousePressed", tx, ty, "left")
+                                                latestOnMouseAbs("mouseReleased", tx, ty, "left")
                                             }
                                             camPointer = null
                                             change.consume()
@@ -568,17 +577,44 @@ fun GameOverlay(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     ) {
-                        Text("按键布局编辑 · 拖动调整位置", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        EditorPill("⚔️ 原神预设") {
-                            selectedEditId = null
-                            onProfileChange(genshinPreset())
+                        Text("配置:", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        allProfiles.forEach { p ->
+                            val isActive = p.id == profile.id
+                            Surface(
+                                onClick = {
+                                    selectedEditId = null
+                                    onSelectProfile(p.id)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isActive) Color(0xFF2563EB) else Color.White.copy(alpha = 0.14f),
+                                border = if (isActive) BorderStroke(1.dp, Color(0xFF93C5FD)) else null,
+                            ) {
+                                Text(
+                                    "${p.icon} ${p.presetName}",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                )
+                            }
                         }
-                        EditorPill("🎯 动作/FPS") {
+                        EditorPill("➕ 新配置") {
                             selectedEditId = null
-                            onProfileChange(fpsActionPreset())
+                            onCreateProfile()
+                        }
+                        if (builtinDefaultForId(profile.id) != null) {
+                            EditorPill("↺ 重置") {
+                                selectedEditId = null
+                                onResetProfile()
+                            }
+                        } else {
+                            EditorPill("🗑 删配置") {
+                                selectedEditId = null
+                                onDeleteProfile(profile.id)
+                            }
                         }
                         EditorPill("➕ 加按键") {
                             val newId = "custom_${System.currentTimeMillis() % 100000}"
@@ -598,7 +634,7 @@ fun GameOverlay(
                         Surface(
                             onClick = onFinishEditing,
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF2563EB),
+                            color = Color(0xFF16A34A),
                         ) {
                             Row(
                                 Modifier.padding(horizontal = 12.dp, vertical = 5.dp),

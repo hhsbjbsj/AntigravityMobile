@@ -554,12 +554,12 @@ private class H264DecoderController(
                             val targetNs = if (lastRenderNs == 0L) {
                                 nowNs
                             } else {
-                                // Locked 60.0Hz VSync spacing (16.15ms step avoids 59fps phase-slip
-                                // while keeping glass-to-glass latency capped under 18ms!)
-                                val paced = lastRenderNs + 16_150_000L
+                                // Locked 60.0Hz VSync spacing (15.6ms step + 20ms cap avoids 54fps
+                                // VSync phase-slip on 16Mbps HEVC 原画 while capping latency <=20ms!)
+                                val paced = lastRenderNs + 15_600_000L
                                 when {
                                     paced < nowNs -> nowNs
-                                    paced > nowNs + 18_500_000L -> nowNs + 18_500_000L
+                                    paced > nowNs + 20_000_000L -> nowNs + 20_000_000L
                                     else -> paced
                                 }
                             }

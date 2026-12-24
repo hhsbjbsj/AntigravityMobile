@@ -47,7 +47,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -110,6 +114,7 @@ fun ScreenScreen(
     gameMode: Boolean,
     cameraLookMode: Boolean = false,
     gameProfile: GameOverlayProfile,
+    gameProfiles: List<GameOverlayProfile> = defaultGameProfiles(),
     autoRefresh: Boolean,
     cursorSize: Int,
     cursorAlpha: Float,
@@ -137,6 +142,10 @@ fun ScreenScreen(
     onSetCameraLookMode: (Boolean) -> Unit = {},
     onGameProfileChange: (GameOverlayProfile) -> Unit,
     onGameProfileSave: (GameOverlayProfile) -> Unit,
+    onSelectGameProfile: (String) -> Unit = {},
+    onCreateGameProfile: () -> Unit = {},
+    onDeleteGameProfile: (String) -> Unit = {},
+    onResetGameProfile: () -> Unit = {},
     onKeyHold: (String, Boolean) -> Unit,
     onRelMove: (Int, Int) -> Unit,
     onRelButton: (String, Boolean) -> Unit,
@@ -851,14 +860,19 @@ fun ScreenScreen(
                 )
             }
 
-            // Virtual Gamepad / Keyboard Mapping Overlay (Genshin Impact / FPS / Custom)
+            // Virtual Gamepad / Keyboard Mapping Overlay (Genshin / Star Rail / FPS / Mouse-Lite / Custom)
             if (gameMode) {
                 GameOverlay(
                     profile = gameProfile,
+                    allProfiles = gameProfiles,
                     editing = editingKeymap,
                     autoMapDrag = cursorFree,
                     contentAspect = imgAspect,
                     onProfileChange = onGameProfileChange,
+                    onSelectProfile = onSelectGameProfile,
+                    onCreateProfile = onCreateGameProfile,
+                    onDeleteProfile = onDeleteGameProfile,
+                    onResetProfile = onResetGameProfile,
                     onFinishEditing = {
                         onGameProfileSave(gameProfile)
                         editingKeymap = false
@@ -1091,6 +1105,32 @@ fun ScreenScreen(
                                 )
                             }
                             if (gameMode) {
+                                var profileMenuOpen by remember { mutableStateOf(false) }
+                                Box {
+                                    OverlayChip(label = "${gameProfile.icon} ${gameProfile.presetName} ▾") {
+                                        profileMenuOpen = true
+                                    }
+                                    DropdownMenu(
+                                        expanded = profileMenuOpen,
+                                        onDismissRequest = { profileMenuOpen = false },
+                                    ) {
+                                        gameProfiles.forEach { p ->
+                                            val isCur = p.id == gameProfile.id
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = if (isCur) "${p.icon} ${p.presetName} ✓" else "${p.icon} ${p.presetName}",
+                                                        color = if (isCur) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    profileMenuOpen = false
+                                                    onSelectGameProfile(p.id)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         if (editingKeymap) onGameProfileSave(gameProfile)

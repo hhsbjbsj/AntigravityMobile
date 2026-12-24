@@ -97,6 +97,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val liveFps by screenVm.liveFps.collectAsStateWithLifecycle()
     val gameMode by screenVm.gameMode.collectAsStateWithLifecycle()
     val cameraLookMode by screenVm.cameraLookMode.collectAsStateWithLifecycle()
+    val gameLibrary by screenVm.gameLibrary.collectAsStateWithLifecycle()
     val gameProfile by screenVm.gameProfile.collectAsStateWithLifecycle()
     val screenAuto by screenVm.autoRefresh.collectAsStateWithLifecycle()
     val cursorSize by screenVm.cursorSize.collectAsStateWithLifecycle()
@@ -289,6 +290,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     gameMode = gameMode,
                     cameraLookMode = cameraLookMode,
                     gameProfile = gameProfile,
+                    gameProfiles = gameLibrary.profiles,
                     autoRefresh = screenAuto,
                     cursorSize = cursorSize,
                     cursorAlpha = cursorAlpha,
@@ -316,6 +318,10 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onSetCameraLookMode = { screenVm.setCameraLookMode(it) },
                     onGameProfileChange = { screenVm.updateGameProfile(it) },
                     onGameProfileSave = { screenVm.persistGameProfile(it) },
+                    onSelectGameProfile = { screenVm.selectGameProfile(it) },
+                    onCreateGameProfile = { screenVm.createCustomGameProfile() },
+                    onDeleteGameProfile = { screenVm.deleteGameProfile(it) },
+                    onResetGameProfile = { screenVm.resetActiveGameProfile() },
                     onKeyHold = { key, down -> screenVm.keyHold(key, down) },
                     onRelMove = { dx, dy -> screenVm.relMove(dx, dy) },
                     onRelButton = { btn, down -> screenVm.relButton(btn, down) },

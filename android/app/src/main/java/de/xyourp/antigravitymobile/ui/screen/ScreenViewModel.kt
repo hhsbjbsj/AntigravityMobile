@@ -74,6 +74,9 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     private val _cameraLookMode = MutableStateFlow(false)
     val cameraLookMode: StateFlow<Boolean> = _cameraLookMode.asStateFlow()
 
+    private val _gameLibrary = MutableStateFlow(GameProfileLibrary())
+    val gameLibrary: StateFlow<GameProfileLibrary> = _gameLibrary.asStateFlow()
+
     private val _gameProfile = MutableStateFlow(genshinPreset())
     val gameProfile: StateFlow<GameOverlayProfile> = _gameProfile.asStateFlow()
 
@@ -160,8 +163,21 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         viewModelScope.launch {
             repo.gameOverlayJson.collect { raw ->
                 if (!raw.isNullOrBlank()) {
-                    runCatching { ApiClient.json.decodeFromString<GameOverlayProfile>(raw) }
-                        .onSuccess { if (it.items.isNotEmpty()) _gameProfile.value = it }
+                    // First try loading multi-game GameProfileLibrary; gracefully migrate legacy single GameOverlayProfile!
+                    val loadedLib = runCatching {
+                        ApiClient.json.decodeFromString<GameProfileLibrary>(raw)
+                    }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }
+                        ?: runCatching {
+                            val legacy = ApiClient.json.decodeFromString<GameOverlayProfile>(raw)
+                            if (legacy.items.isNotEmpty()) {
+                                GameProfileLibrary().withUpdatedActive(legacy.copy(id = "genshin"))
+                            } else null
+                        }.getOrNull()
+                    if (loadedLib != null) {
+                        val norm = loadedLib.normalized()
+                        _gameLibrary.value = norm
+                        _gameProfile.value = norm.activeProfile()
+                    }
                 }
             }
         }
@@ -266,13 +282,62 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun updateGameProfile(profile: GameOverlayProfile) {
         _gameProfile.value = profile
+        _gameLibrary.value = _gameLibrary.value.withUpdatedActive(profile)
     }
 
     fun persistGameProfile(profile: GameOverlayProfile) {
+        val nextLib = _gameLibrary.value.withUpdatedActive(profile)
+        _gameLibrary.value = nextLib
         _gameProfile.value = profile
         viewModelScope.launch {
-            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(profile)) }
+            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(nextLib)) }
         }
+    }
+
+    fun selectGameProfile(profileId: String) {
+        val nextLib = _gameLibrary.value.withActiveId(profileId)
+        _gameLibrary.value = nextLib
+        _gameProfile.value = nextLib.activeProfile()
+        viewModelScope.launch {
+            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(nextLib)) }
+        }
+    }
+
+    fun createCustomGameProfile() {
+        val cur = _gameLibrary.value
+        val customNum = cur.profiles.count { it.id.startsWith("custom_") } + 1
+        val base = cur.activeProfile()
+        val created = base.copy(
+            id = "custom_${System.currentTimeMillis() % 100000}",
+            presetName = "配置$customNum",
+            icon = "🎮",
+        )
+        val nextLib = cur.copy(activeId = created.id, profiles = cur.profiles + created)
+        _gameLibrary.value = nextLib
+        _gameProfile.value = created
+        viewModelScope.launch {
+            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(nextLib)) }
+        }
+    }
+
+    fun deleteGameProfile(profileId: String) {
+        if (builtinDefaultForId(profileId) != null) return // Keep built-in profiles safe
+        val cur = _gameLibrary.value
+        val remaining = cur.profiles.filterNot { it.id == profileId }
+        if (remaining.isEmpty()) return
+        val nextActive = if (cur.activeId == profileId) remaining.first().id else cur.activeId
+        val nextLib = cur.copy(activeId = nextActive, profiles = remaining)
+        _gameLibrary.value = nextLib
+        _gameProfile.value = nextLib.activeProfile()
+        viewModelScope.launch {
+            runCatching { repo.saveGameOverlayJson(ApiClient.json.encodeToString(nextLib)) }
+        }
+    }
+
+    fun resetActiveGameProfile() {
+        val cur = _gameProfile.value
+        val factory = builtinDefaultForId(cur.id) ?: return
+        persistGameProfile(factory)
     }
 
     fun updateLiveFps(fps: Int) {
