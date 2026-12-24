@@ -3,6 +3,7 @@ package de.xyourp.antigravitymobile.ui.screen
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -18,23 +19,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * Moonlight / scrcpy-architecture zero-copy hardware H.264 decoder on Android SurfaceView:
  *
  * 1. Explicit Annex-B NALU parser splits SPS (type 7) + PPS (type 8) from IDR/VCL slices and
- *    submits CSD with `MediaCodec.BUFFER_FLAG_CODEC_CONFIG` (Moonlight MediaCodecDecoderRenderer pattern).
- * 2. True dual-thread pipeline (dedicated Input Feeder + dedicated Output Renderer) so output
- *    presentation NEVER stalls input submission and frames render immediately (`releaseOutputBuffer(idx, true)`).
+ *    submits CSD ONCE with `MediaCodec.BUFFER_FLAG_CODEC_CONFIG` (no mid-stream pipeline flush).
+ * 2. Dedicated OS real-time threads (`THREAD_PRIORITY_URGENT_DISPLAY`) for Input Feeder & Output
+ *    Renderer backed by a tight 6-frame `ArrayBlockingQueue` (100ms hard latency ceiling!) so
+ *    Compose UI combat recompositions NEVER preempt video decoding.
  * 3. Vendor ultra-low-latency decoder keys (Android 11+ `KEY_LOW_LATENCY`, Qualcomm QTI, MediaTek,
- *    HiSilicon) with graceful fallback if a chipset rejects vendor extensions.
- * 4. Latency-drift protection: if incoming packets ever back up behind a fresh IDR keyframe,
- *    older queued frames are flushed instantly so glass-to-glass latency stays pinned to real-time.
+ *    HiSilicon) with graceful fallback.
+ * 4. Skip-to-latest output rendering: if multiple decoded frames are ready, older ones are dropped
+ *    (`render = false`) and ONLY the newest frame is presented immediately (`render = true`).
  */
 @Composable
 fun H264SurfaceView(
@@ -84,15 +86,11 @@ fun H264SurfaceView(
 }
 
 private data class ParsedAccessUnit(
-    val csd: ByteArray?,   // Combined Annex-B SPS + PPS NALUs (queued with BUFFER_FLAG_CODEC_CONFIG)
-    val frame: ByteArray,  // Remaining VCL NALUs (IDR or P-slice)
+    val csd: ByteArray?,
+    val frame: ByteArray,
     val isIdr: Boolean,
 )
 
-/**
- * Splits an Annex-B H.264 access unit into Codec-Specific Data (SPS/PPS) and video slice data.
- * Strips AUD (NAL type 9) so Qualcomm/MediaTek hardware decoders never choke on delimiter NALs.
- */
 private fun parseAnnexBAccessUnit(data: ByteArray, hintKey: Boolean): ParsedAccessUnit {
     val starts = ArrayList<Int>(6)
     val len = data.size
@@ -126,20 +124,13 @@ private fun parseAnnexBAccessUnit(data: ByteArray, hintKey: Boolean): ParsedAcce
         if (s + scLen >= e) continue
         val nalType = data[s + scLen].toInt() and 0x1F
         when (nalType) {
-            9 -> {
-                // AUD delimiter — skip (some Android hardware decoders stall on standalone AUDs)
-            }
-            7, 8 -> {
-                // SPS (7) / PPS (8) -> codec config buffer
-                csdOut.write(data, s, e - s)
-            }
+            9 -> { /* Skip AUD delimiter */ }
+            7, 8 -> csdOut.write(data, s, e - s)
             5 -> {
                 sawIdr = true
                 vclOut.write(data, s, e - s)
             }
-            else -> {
-                vclOut.write(data, s, e - s)
-            }
+            else -> vclOut.write(data, s, e - s)
         }
     }
 
@@ -154,22 +145,20 @@ private class H264DecoderController(
     private val onFpsUpdate: (Int) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    // Strict bounded queue (6 frames = 100ms max!): if decoder ever falls >100ms behind live,
-    // collectJob immediately drains stale frames & snaps to the next clean IDR keyframe!
-    private val packetQueue = Channel<VideoPacket>(capacity = 6)
+    private val packetQueue = ArrayBlockingQueue<VideoPacket>(6)
 
+    @Volatile private var running = false
     @Volatile private var surface: Surface? = null
     @Volatile private var codec: MediaCodec? = null
     @Volatile private var synced: Boolean = false
     @Volatile private var lastCsd: ByteArray? = null
 
     private var collectJob: Job? = null
-    private var inputJob: Job? = null
-    private var outputJob: Job? = null
+    private var inputThread: Thread? = null
+    private var outputThread: Thread? = null
 
     private fun buildDecoder(s: Surface, w: Int, h: Int): MediaCodec? {
-        // Attempt 1: Full Moonlight vendor ultra-low-latency profile
-        val full = runCatching {
+        val full = try {
             val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -178,7 +167,6 @@ private class H264DecoderController(
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
                 setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
-                // Moonlight vendor low-latency hints (Qualcomm Snapdragon / MediaTek / HiSilicon)
                 setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
                 setInteger("vendor.low-latency.enable", 1)
                 setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
@@ -186,11 +174,12 @@ private class H264DecoderController(
             c.configure(fmt, s, null, 0)
             c.start()
             c
-        }.getOrNull()
+        } catch (e: Throwable) {
+            null
+        }
         if (full != null) return full
 
-        // Attempt 2: Standard Android low-latency profile (without vendor keys)
-        return runCatching {
+        return try {
             val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -202,7 +191,9 @@ private class H264DecoderController(
             c.configure(fmt, s, null, 0)
             c.start()
             c
-        }.getOrNull()
+        } catch (e: Throwable) {
+            null
+        }
     }
 
     private fun submitBuffer(dec: MediaCodec, bytes: ByteArray, flags: Int): Boolean {
@@ -228,21 +219,21 @@ private class H264DecoderController(
 
         val decoder = buildDecoder(s, w, h) ?: return
         codec = decoder
+        running = true
         onNeedKeyframe()
 
-        // 1. Collector: strict 100ms latency cap — if queue ever fills (6 frames), immediately
-        //    flush stale frames and resync on the next IDR so lag NEVER accumulates!
+        // 1. Collector: pushes packets into 6-frame bounded queue; fresh IDR drains stale backlog!
         collectJob = scope.launch {
             videoFlow.collect { pkt ->
+                if (!running) return@collect
                 if (pkt.keyframe) {
-                    // Fresh IDR arrived: drain any older queued frames so we jump straight to live!
-                    while (packetQueue.tryReceive().isSuccess) { /* drop stale */ }
+                    packetQueue.clear()
                 }
-                if (!packetQueue.trySend(pkt).isSuccess) {
-                    while (packetQueue.tryReceive().isSuccess) { /* drop stale */ }
+                if (!packetQueue.offer(pkt)) {
+                    packetQueue.clear()
                     synced = false
                     if (pkt.keyframe) {
-                        packetQueue.trySend(pkt)
+                        packetQueue.offer(pkt)
                     } else {
                         onNeedKeyframe()
                     }
@@ -250,11 +241,20 @@ private class H264DecoderController(
             }
         }
 
-        // 2. Dedicated INPUT thread (scrcpy/Moonlight pattern): feeds SPS/PPS + VCL slices continuously
-        inputJob = scope.launch {
+        // 2. Dedicated URGENT_DISPLAY INPUT thread (Moonlight Android pattern)
+        inputThread = Thread({
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            } catch (e: Exception) {
+                // Ignore
+            }
             var lastKeyRequestMs = 0L
-            while (isActive) {
-                val pkt = runCatching { packetQueue.receive() }.getOrNull() ?: break
+            while (running) {
+                val pkt = try {
+                    packetQueue.poll(100L, TimeUnit.MILLISECONDS)
+                } catch (e: InterruptedException) {
+                    break
+                } ?: continue
                 val dec = codec ?: break
 
                 val au = parseAnnexBAccessUnit(pkt.data, pkt.keyframe)
@@ -270,9 +270,7 @@ private class H264DecoderController(
                     synced = true
                 }
 
-                runCatching {
-                    // Queue SPS/PPS ONLY once (or if SPS/PPS actually changed!) — re-queuing CSD
-                    // on every IDR forces Android MediaCodec to flush/re-init its pipeline repeatedly.
+                try {
                     val csd = au.csd
                     val prevCsd = lastCsd
                     if (csd != null && (prevCsd == null || !csd.contentEquals(prevCsd))) {
@@ -280,31 +278,41 @@ private class H264DecoderController(
                             lastCsd = csd
                         }
                     }
-
                     val frameFlags = if (au.isIdr) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     submitBuffer(dec, au.frame, frameFlags)
-                }.onFailure {
+                } catch (e: Throwable) {
+                    if (!running || codec == null) break
                     synced = false
                     lastCsd = null
-                    runCatching { dec.flush() }
+                    try {
+                        dec.flush()
+                    } catch (ignored: Throwable) {
+                        // Ignore
+                    }
                     onNeedKeyframe()
                 }
             }
+        }, "h264-decode-in").apply {
+            isDaemon = true
+            start()
         }
 
-        // 3. Dedicated OUTPUT thread (scrcpy/Moonlight skip-to-latest): if multiple decoded frames
-        //    are ready simultaneously, skip older ones (render=false) and render ONLY the newest!
-        outputJob = scope.launch {
+        // 3. Dedicated URGENT_DISPLAY OUTPUT thread (skip-to-latest immediate SurfaceFlinger render)
+        outputThread = Thread({
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            } catch (e: Exception) {
+                // Ignore
+            }
             val info = MediaCodec.BufferInfo()
             var frameCount = 0
             var fpsWindowStart = SystemClock.uptimeMillis()
 
-            while (isActive) {
+            while (running) {
                 val dec = codec ?: break
                 try {
                     var latestIdx = dec.dequeueOutputBuffer(info, 10_000L)
                     if (latestIdx >= 0) {
-                        // Drain any additional ready frames immediately, skipping stale intermediate ones
                         while (true) {
                             val nextIdx = dec.dequeueOutputBuffer(info, 0L)
                             if (nextIdx >= 0) {
@@ -324,30 +332,41 @@ private class H264DecoderController(
                             fpsWindowStart = now
                         }
                     }
-                } catch (_e: Throwable) {
-                    // Transient flush or surface teardown — loop exits cleanly if detached
-                    if (!isActive || codec == null) break
+                } catch (e: Throwable) {
+                    if (!running || codec == null) break
                 }
             }
+        }, "h264-decode-out").apply {
+            isDaemon = true
+            start()
         }
     }
 
     fun detachSurface() {
+        running = false
         collectJob?.cancel()
         collectJob = null
-        inputJob?.cancel()
-        inputJob = null
-        outputJob?.cancel()
-        outputJob = null
-        while (packetQueue.tryReceive().isSuccess) { /* drain stale packets */ }
+        inputThread?.interrupt()
+        inputThread = null
+        outputThread?.interrupt()
+        outputThread = null
+        packetQueue.clear()
         val dec = codec
         codec = null
         surface = null
         synced = false
         lastCsd = null
         if (dec != null) {
-            runCatching { dec.stop() }
-            runCatching { dec.release() }
+            try {
+                dec.stop()
+            } catch (e: Throwable) {
+                // Ignore
+            }
+            try {
+                dec.release()
+            } catch (e: Throwable) {
+                // Ignore
+            }
         }
         onFpsUpdate(0)
     }

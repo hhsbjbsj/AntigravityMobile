@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,7 +26,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Drives the live screen ("Screen" tab). Frames are collected from the
@@ -47,6 +50,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
             repo.socket.send("""{"action":"udp_active","active":$active}""")
         },
     )
+
+    // 60Hz camera delta coalescer: batches 120-240Hz touch events into clean 16ms packets
+    // (sent via 8-byte direct UDP 5002 when active!) so frantic combat swipes never flood Wi-Fi.
+    private val pendingRelX = AtomicInteger(0)
+    private val pendingRelY = AtomicInteger(0)
 
     /** Active streaming preset (default: ultra-low-latency 60fps H.264 hardware decode!). */
     private val _streamPreset = MutableStateFlow(StreamQualityPreset.STREAM_60_FAST)
@@ -164,6 +172,26 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
             }
         }
 
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(16)
+                val dx = pendingRelX.getAndSet(0)
+                val dy = pendingRelY.getAndSet(0)
+                if (dx != 0 || dy != 0) {
+                    if (!udpReceiver.sendRelMove(dx, dy)) {
+                        val token = repo.socket.deviceToken()
+                        val payload = buildJsonObject {
+                            put("action", "rel_move")
+                            put("dx", dx)
+                            put("dy", dy)
+                            if (token.isNotBlank()) put("token", token)
+                        }.toString()
+                        repo.socket.send(payload)
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             while (true) {
                 if (_active.value && _auto.value) {
@@ -260,17 +288,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.send(payload)
     }
 
-    /** Ultra-low-latency WS relative mouse delta for 3D camera rotation (Genshin / FPS). */
+    /** 60Hz coalesced relative mouse delta for 3D camera rotation (8-byte direct UDP 5002!). */
     fun relMove(dx: Int, dy: Int) {
         if (dx == 0 && dy == 0) return
-        val token = repo.socket.deviceToken()
-        val payload = buildJsonObject {
-            put("action", "rel_move")
-            put("dx", dx)
-            put("dy", dy)
-            if (token.isNotBlank()) put("token", token)
-        }.toString()
-        repo.socket.send(payload)
+        pendingRelX.addAndGet(dx)
+        pendingRelY.addAndGet(dy)
     }
 
     /** Ultra-low-latency WS mouse button press/release without warping 3D game cursor. */
