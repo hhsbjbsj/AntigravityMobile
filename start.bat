@@ -68,9 +68,10 @@ if not exist "%~dp0node_modules\" (
     echo.
 )
 
-REM --- Clean old port 5000 process
-echo [2/3] 正在清理旧的端口 5000 服务进程...
-taskkill /F /IM desktop-helper.exe >nul 2>&1
+REM --- Clean old port 5000 / UDP 5002 / zombie ffmpeg capture processes
+echo [2/3] 正在清理旧的服务进程与残留采集进程...
+taskkill /F /T /IM desktop-helper.exe >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | Where-Object { $_.CommandLine -match 'ddagrab' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
 
 REM --- Auto hot-swap staged desktop-helper.new.exe if present
@@ -78,7 +79,7 @@ if exist "%~dp0rust-helper\target\release\desktop-helper.new.exe" (
     timeout /t 1 /nobreak >nul
     move /Y "%~dp0rust-helper\target\release\desktop-helper.new.exe" "%~dp0rust-helper\target\release\desktop-helper.exe" >nul 2>&1
     if not exist "%~dp0rust-helper\target\release\desktop-helper.new.exe" (
-        echo [更新] 已自动热更新至最新版 v2.1.0 显卡硬编桌面引擎！
+        echo [更新] 已自动热更新至最新版显卡硬编桌面引擎！
     )
 )
 

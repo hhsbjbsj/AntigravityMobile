@@ -119,6 +119,9 @@ function Stop-BridgeServices {
         Stop-Process -Id $script:NodeProc.Id -Force -ErrorAction SilentlyContinue
     }
     Stop-Process -Name 'desktop-helper' -Force -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'ddagrab' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue |
         ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
     $script:HelperProc = $null

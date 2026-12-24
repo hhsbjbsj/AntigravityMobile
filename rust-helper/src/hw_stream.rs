@@ -84,16 +84,25 @@ mod win_prio {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn CloseHandle(hObject: *mut c_void) -> i32;
+        fn GetCurrentProcess() -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+        fn SetHandleInformation(h_object: isize, dw_mask: u32, dw_flags: u32) -> i32;
+        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> isize;
+        fn SetInformationJobObject(
+            h_job: isize,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: isize, h_process: isize) -> i32;
     }
 
     #[link(name = "advapi32")]
     extern "system" {
         fn OpenProcessToken(
-            process_handle: *mut c_void,
+            process_handle: isize,
             desired_access: u32,
-            token_handle: *mut *mut c_void,
+            token_handle: *mut isize,
         ) -> i32;
         fn LookupPrivilegeValueW(
             system_name: *const u16,
@@ -101,7 +110,7 @@ mod win_prio {
             luid: *mut LUID,
         ) -> i32;
         fn AdjustTokenPrivileges(
-            token_handle: *mut c_void,
+            token_handle: isize,
             disable_all: i32,
             new_state: *const TOKEN_PRIVILEGES,
             buffer_length: u32,
@@ -113,12 +122,87 @@ mod win_prio {
     #[link(name = "gdi32")]
     extern "system" {
         // D3DKMT_SCHEDULINGPRIORITYCLASS: 0=IDLE, 1=BELOW_NORMAL, 2=NORMAL, 3=ABOVE_NORMAL, 4=HIGH, 5=REALTIME
-        fn D3DKMTSetProcessSchedulingPriorityClass(hProcess: *mut c_void, priority: u32) -> i32;
+        fn D3DKMTSetProcessSchedulingPriorityClass(hProcess: isize, priority: u32) -> i32;
     }
 
     #[link(name = "ws2_32")]
     extern "system" {
         fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
+    }
+
+    #[repr(C)]
+    struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct IO_COUNTERS {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        basic_limit_information: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+        io_info: IO_COUNTERS,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    /// Windows Kernel Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`:
+    /// guarantees spawned `ffmpeg.exe` is ALWAYS terminated by the Windows kernel the instant
+    /// `desktop-helper.exe` exits or is force-killed (ZERO zombie ffmpeg processes ever again!).
+    pub struct KillOnCloseJob(isize);
+    impl KillOnCloseJob {
+        pub fn attach(child_handle: isize) -> Option<Self> {
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if job == 0 {
+                    return None;
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.basic_limit_information.limit_flags = 0x0000_2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                let ok_cfg = SetInformationJobObject(
+                    job,
+                    9, // JobObjectExtendedLimitInformation
+                    &info as *const _ as *const c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                let ok_assign = if ok_cfg != 0 {
+                    AssignProcessToJobObject(job, child_handle)
+                } else {
+                    0
+                };
+                if ok_assign == 0 {
+                    CloseHandle(job);
+                    return None;
+                }
+                Some(Self(job))
+            }
+        }
+    }
+    impl Drop for KillOnCloseJob {
+        fn drop(&mut self) {
+            unsafe {
+                if self.0 != 0 {
+                    CloseHandle(self.0);
+                }
+            }
+        }
     }
 
     // 0 = unknown, 1 = REALTIME, 2 = HIGH, 3 = NORMAL
@@ -143,6 +227,8 @@ mod win_prio {
                 &bytes as *const i32 as *const i8,
                 std::mem::size_of::<i32>() as i32,
             );
+            // Prevent child processes from inheriting this socket handle
+            let _ = SetHandleInformation(raw as isize, 1 /* HANDLE_FLAG_INHERIT */, 0);
         }
     }
 
@@ -151,13 +237,13 @@ mod win_prio {
     /// `D3DKMTSetProcessSchedulingPriorityClass(..., REALTIME)` to fail with `0xC0000061`!
     fn enable_inc_base_priority_privilege() -> bool {
         unsafe {
-            let mut token: *mut c_void = std::ptr::null_mut();
+            let mut token: isize = 0;
             if OpenProcessToken(
                 GetCurrentProcess(),
                 TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
                 &mut token,
             ) == 0
-                || token.is_null()
+                || token == 0
             {
                 return false;
             }
@@ -206,7 +292,8 @@ mod win_prio {
 
     /// Elevates the spawned `ffmpeg.exe` process in Windows' WDDM GPU scheduler
     /// (Sunshine / OBS technique) so 100%-GPU 3D games cannot starve `ddagrab` + NVENC.
-    pub fn elevate_gpu_scheduling(handle: *mut c_void) {
+    /// Must be called AFTER ffmpeg has initialized its D3D11/DXGI context in `dxgkrnl.sys`!
+    pub fn elevate_gpu_scheduling(handle: isize) {
         let priv_ok = enable_inc_base_priority_privilege();
         unsafe {
             let st_rt = D3DKMTSetProcessSchedulingPriorityClass(handle, 5);
@@ -502,7 +589,11 @@ pub fn run_windows_hw_h264(
         .stderr(Stdio::null());
 
     let child = cmd.spawn().map_err(|e| format!("spawn ffmpeg hw stream failed: {e}"))?;
-    win_prio::elevate_gpu_scheduling(child.as_raw_handle() as *mut std::ffi::c_void);
+    let child_handle = child.as_raw_handle() as isize;
+    // Bind child ffmpeg to a Kill-On-Close Job Object so it NEVER leaks as a zombie holding
+    // NVENC/UDP sockets if desktop-helper is force-killed!
+    let _job_guard = win_prio::KillOnCloseJob::attach(child_handle);
+    let mut gpu_prio_applied = false;
 
     log::info!(
         "GPU zero-copy RTP stream started: {} on monitor #{monitor_idx} @ {fps}fps {bitrate_kbps}kbps (max_w={max_w}, rtp=127.0.0.1:{rtp_port})",
@@ -546,7 +637,15 @@ pub fn run_windows_hw_h264(
         }
 
         let n = match rtp_sock.recv(&mut pkt_buf) {
-            Ok(n) => n,
+            Ok(n) => {
+                if !gpu_prio_applied {
+                    // Once the 1st RTP packet arrives, ffmpeg's D3D11/NVENC device is guaranteed
+                    // registered in dxgkrnl.sys -> elevate WDDM GPU priority to REALTIME/HIGH!
+                    gpu_prio_applied = true;
+                    win_prio::elevate_gpu_scheduling(guard.0.as_raw_handle() as isize);
+                }
+                n
+            }
             Err(_) => {
                 if let Ok(Some(status)) = guard.0.try_wait() {
                     return Err(format!("ffmpeg hw RTP stream exited ({status})"));

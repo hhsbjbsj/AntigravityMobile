@@ -83,11 +83,17 @@ pub fn spawn(
         extern "system" {
             fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
         }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetHandleInformation(h_object: isize, dw_mask: u32, dw_flags: u32) -> i32;
+        }
         let sz: i32 = 2 * 1024 * 1024;
         unsafe {
             let raw = sock.as_raw_socket() as usize;
             setsockopt(raw, 0xFFFF, 0x1001 /* SO_SNDBUF */, &sz as *const i32 as *const i8, 4);
             setsockopt(raw, 0xFFFF, 0x1002 /* SO_RCVBUF */, &sz as *const i32 as *const i8, 4);
+            // Critical: never let child ffmpeg/node inherit UDP 5002 socket handle!
+            SetHandleInformation(raw as isize, 1 /* HANDLE_FLAG_INHERIT */, 0);
         }
     }
     let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
