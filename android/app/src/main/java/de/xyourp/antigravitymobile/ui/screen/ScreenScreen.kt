@@ -131,6 +131,7 @@ fun ScreenScreen(
     onCycleStreamPreset: () -> Unit,
     onRequestKeyframe: () -> Unit,
     onFpsUpdate: (Int) -> Unit,
+    onDecoderTelemetry: (String, Int) -> Unit = { _, _ -> },
     onSetGameMode: (Boolean) -> Unit,
     onSetCameraLookMode: (Boolean) -> Unit = {},
     onGameProfileChange: (GameOverlayProfile) -> Unit,
@@ -729,6 +730,7 @@ fun ScreenScreen(
                         heightHint = hintH,
                         onNeedKeyframe = onRequestKeyframe,
                         onFpsUpdate = onFpsUpdate,
+                        onDecoderTelemetry = onDecoderTelemetry,
                         modifier = Modifier.aspectRatio(imgAspect.coerceIn(0.5f, 3.0f)),
                     )
                 } else if (currentFrame != null) {

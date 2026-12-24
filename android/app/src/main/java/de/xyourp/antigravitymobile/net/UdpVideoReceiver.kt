@@ -6,17 +6,16 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Moonlight / Sunshine-style direct UDP H.264 video receiver with Group-8 XOR FEC (port 5002)
- * + direct 8-byte UDP relative camera input (`"AGRM"`).
+ * Moonlight / Sunshine-style direct UDP H.264 video receiver with STRIDE-INTERLEAVED XOR FEC
+ * (port 5002) + direct 8-byte UDP relative camera input (`"AGRM"`).
  *
- * Protocol (`"AF"` 16-byte header):
- * - Every group of up to 8 data fragments is protected by 1 XOR parity packet.
- * - Any single lost Wi-Fi UDP packet in ANY 8-packet group is reconstructed instantly in <0.01ms
- *   with ZERO retransmission delay — eliminating combat stuttering when elemental effects spike!
- * - Also transmits 8-byte coalesced 3D camera deltas (`"AGRM"` + i16 dx + i16 dy) straight to
- *   `desktop-helper.exe`, bypassing Node.js & TCP completely during intense combat.
+ * Protocol (`"AI"` 16-byte header):
+ * - Parity group `g` XORs every fragment where `fragIdx % stride == g`.
+ * - A burst of up to `stride` consecutive lost Wi-Fi packets (e.g. 4-8 packets in a row during
+ *   intense combat!) hits DIFFERENT groups and is 100% reconstructed in <0.01ms with 0ms delay!
  */
 class UdpVideoReceiver(
     private val onVideoPacket: (VideoPacket) -> Unit,
@@ -24,8 +23,8 @@ class UdpVideoReceiver(
 ) {
     companion object {
         const val UDP_PORT = 5002
-        private const val HEADER_LEN_AF = 16
-        private const val HEADER_LEN_AG = 12
+        private const val HEADER_LEN_16 = 16
+        private const val HEADER_LEN_12 = 12
         private const val MAX_DGRAM = 1500
         private const val HEARTBEAT_INTERVAL_MS = 1000L
         private const val UDP_SILENCE_FALLBACK_MS = 2500L
@@ -33,67 +32,79 @@ class UdpVideoReceiver(
         private val CMD_UNSUB = byteArrayOf('A'.code.toByte(), 'G'.code.toByte(), 'V'.code.toByte(), '0'.code.toByte())
     }
 
-    private class ParityGroup(
-        val groupStart: Int,
-        val groupLen: Int,
+    data class UdpStatsSnapshot(
+        val active: Boolean,
+        val rxFrames: Int,
+        val fecHealed: Int,
+        val droppedFrames: Int,
+    )
+
+    private class InterleavedParity(
+        val groupId: Int,
+        val stride: Int,
         val xorLen: Int,
         val xorData: ByteArray,
     )
 
     private class FrameAssembly(val fragCnt: Int, val isKey: Boolean) {
         val parts = arrayOfNulls<ByteArray>(fragCnt)
-        val parities = ArrayList<ParityGroup>(2)
+        val parities = ArrayList<InterleavedParity>(8)
         var received = 0
         var totalBytes = 0
 
         /**
-         * Attempts Group-8 XOR FEC reconstruction for any group that has exactly 1 missing
-         * data fragment. Returns true if at least one fragment was recovered.
+         * Recovers any missing data fragment whose interleaved group has exactly 1 missing member.
+         * Returns the number of fragments recovered via XOR FEC.
          */
-        fun tryRecoverWithFec(): Boolean {
-            var recoveredAny = false
+        fun tryRecoverInterleaved(): Int {
+            var healed = 0
             val it = parities.iterator()
             while (it.hasNext()) {
                 val g = it.next()
+                if (g.stride <= 0) {
+                    it.remove()
+                    continue
+                }
                 var missingIdx = -1
                 var missingCount = 0
-                for (k in 0 until g.groupLen) {
-                    val idx = g.groupStart + k
-                    if (idx >= fragCnt) {
-                        missingCount = 99
-                        break
-                    }
+                var idx = g.groupId
+                while (idx < fragCnt) {
                     if (parts[idx] == null) {
                         missingIdx = idx
                         missingCount++
                         if (missingCount > 1) break
                     }
+                    idx += g.stride
                 }
                 if (missingCount == 0) {
                     it.remove()
                 } else if (missingCount == 1 && missingIdx >= 0) {
                     var recLen = g.xorLen
                     val scratch = g.xorData.copyOf()
-                    for (k in 0 until g.groupLen) {
-                        val idx = g.groupStart + k
-                        if (idx == missingIdx) continue
-                        val p = parts[idx] ?: continue
-                        recLen = recLen xor p.size
-                        val n = minOf(p.size, scratch.size)
-                        for (b in 0 until n) {
-                            scratch[b] = (scratch[b].toInt() xor p[b].toInt()).toByte()
+                    var j = g.groupId
+                    while (j < fragCnt) {
+                        if (j != missingIdx) {
+                            val p = parts[j]
+                            if (p != null) {
+                                recLen = recLen xor p.size
+                                val n = minOf(p.size, scratch.size)
+                                for (b in 0 until n) {
+                                    scratch[b] = (scratch[b].toInt() xor p[b].toInt()).toByte()
+                                }
+                            }
                         }
+                        j += g.stride
                     }
                     if (recLen in 1..scratch.size) {
                         parts[missingIdx] = scratch.copyOf(recLen)
                         received++
                         totalBytes += recLen
-                        recoveredAny = true
+                        healed++
                     }
                     it.remove()
                 }
             }
-            return recoveredAny
+            return healed
         }
     }
 
@@ -105,10 +116,17 @@ class UdpVideoReceiver(
     @Volatile private var hbThread: Thread? = null
     @Volatile private var udpFlowing = false
 
-    /**
-     * Sends an 8-byte relative 3D camera move (`"AGRM"` + i16 dx + i16 dy) directly over UDP 5002.
-     * Returns true if sent via UDP; caller falls back to WebSocket if UDP is not active yet.
-     */
+    private val rxFrameCounter = AtomicInteger(0)
+    private val fecHealedCounter = AtomicInteger(0)
+    private val droppedFrameCounter = AtomicInteger(0)
+
+    fun drainStats(): UdpStatsSnapshot = UdpStatsSnapshot(
+        active = udpFlowing,
+        rxFrames = rxFrameCounter.getAndSet(0),
+        fecHealed = fecHealedCounter.getAndSet(0),
+        droppedFrames = droppedFrameCounter.getAndSet(0),
+    )
+
     fun sendRelMove(dx: Int, dy: Int): Boolean {
         if (!udpFlowing) return false
         val sock = socket ?: return false
@@ -184,18 +202,19 @@ class UdpVideoReceiver(
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             } catch (e: Exception) {
-                // Ignore if priority boost isn't permitted
+                // Ignore
             }
 
             val buf = ByteArray(MAX_DGRAM)
             val dgram = DatagramPacket(buf, buf.size)
-            val assemblies = HashMap<Int, FrameAssembly>(6)
+            val assemblies = HashMap<Int, FrameAssembly>(8)
             var lastCompletedId = 0
             var lastPacketAtMs = 0L
 
             fun emitIfComplete(frameId: Int, asm: FrameAssembly): Boolean {
                 if (asm.received < asm.fragCnt) {
-                    asm.tryRecoverWithFec()
+                    val h = asm.tryRecoverInterleaved()
+                    if (h > 0) fecHealedCounter.addAndGet(h)
                 }
                 if (asm.received != asm.fragCnt) return false
 
@@ -208,8 +227,12 @@ class UdpVideoReceiver(
                         off += part.size
                     }
                 }
+                if (lastCompletedId != 0 && (frameId - lastCompletedId) > 1) {
+                    droppedFrameCounter.addAndGet((frameId - lastCompletedId - 1).coerceIn(1, 30))
+                }
                 lastCompletedId = frameId
                 assemblies.keys.removeAll { (it - frameId) <= 0 }
+                rxFrameCounter.incrementAndGet()
                 if (!udpFlowing) {
                     udpFlowing = true
                     onUdpStateChanged(true)
@@ -235,14 +258,14 @@ class UdpVideoReceiver(
                 }
 
                 val len = dgram.length
-                if (len <= HEADER_LEN_AG) continue
+                if (len <= HEADER_LEN_12) continue
                 val m0 = buf[0]
                 val m1 = buf[1]
-                val isAf = (m0 == 'A'.code.toByte() && m1 == 'F'.code.toByte())
+                val isAi = (m0 == 'A'.code.toByte() && m1 == 'I'.code.toByte())
                 val isAg = (m0 == 'A'.code.toByte() && m1 == 'G'.code.toByte())
-                if (!isAf && !isAg) continue
+                if (!isAi && !isAg) continue
 
-                val hdrLen = if (isAf) HEADER_LEN_AF else HEADER_LEN_AG
+                val hdrLen = if (isAi) HEADER_LEN_16 else HEADER_LEN_12
                 if (len <= hdrLen) continue
                 lastPacketAtMs = SystemClock.uptimeMillis()
 
@@ -255,15 +278,19 @@ class UdpVideoReceiver(
                 val totalFrags = ((buf[8].toInt() and 0xFF) shl 8) or (buf[9].toInt() and 0xFF)
                 val flags = buf[10].toInt() and 0xFF
                 val isKey = (flags and 1) != 0
-                val isParity = isAf && ((flags and 2) != 0)
+                val isParity = isAi && ((flags and 2) != 0)
 
                 if (totalFrags <= 0 || totalFrags > 512) continue
                 if (lastCompletedId != 0 && (frameId - lastCompletedId) <= 0) continue
 
                 if (!isParity && totalFrags == 1 && field6 == 0) {
                     val out = buf.copyOfRange(hdrLen, len)
+                    if (lastCompletedId != 0 && (frameId - lastCompletedId) > 1) {
+                        droppedFrameCounter.addAndGet((frameId - lastCompletedId - 1).coerceIn(1, 30))
+                    }
                     lastCompletedId = frameId
                     assemblies.keys.removeAll { (it - frameId) <= 0 }
+                    rxFrameCounter.incrementAndGet()
                     if (!udpFlowing) {
                         udpFlowing = true
                         onUdpStateChanged(true)
@@ -274,7 +301,7 @@ class UdpVideoReceiver(
 
                 var asm = assemblies[frameId]
                 if (asm == null) {
-                    if (assemblies.size >= 5) {
+                    if (assemblies.size >= 6) {
                         val oldest = assemblies.keys.minWithOrNull { a, b -> (a - b) }
                         if (oldest != null) assemblies.remove(oldest)
                     }
@@ -284,12 +311,12 @@ class UdpVideoReceiver(
                 if (asm.fragCnt != totalFrags) continue
 
                 if (isParity) {
-                    val groupStart = field6
-                    val groupLen = buf[11].toInt() and 0xFF
+                    val groupId = field6
+                    val stride = buf[11].toInt() and 0xFF
                     val xorLen = ((buf[12].toInt() and 0xFF) shl 8) or (buf[13].toInt() and 0xFF)
-                    if (groupLen in 1..16 && groupStart < totalFrags) {
+                    if (stride in 1..64 && groupId < stride) {
                         val parityPayload = buf.copyOfRange(hdrLen, len)
-                        asm.parities.add(ParityGroup(groupStart, groupLen, xorLen, parityPayload))
+                        asm.parities.add(InterleavedParity(groupId, stride, xorLen, parityPayload))
                         emitIfComplete(frameId, asm)
                     }
                 } else {

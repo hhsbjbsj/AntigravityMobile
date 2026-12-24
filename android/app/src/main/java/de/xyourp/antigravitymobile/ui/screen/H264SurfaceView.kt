@@ -2,6 +2,8 @@ package de.xyourp.antigravitymobile.ui.screen
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -31,15 +33,13 @@ import java.util.concurrent.TimeUnit
 /**
  * Moonlight / scrcpy-architecture zero-copy hardware H.264 decoder on Android SurfaceView:
  *
- * 1. Explicit Annex-B NALU parser splits SPS (type 7) + PPS (type 8) from IDR/VCL slices and
- *    submits CSD ONCE with `MediaCodec.BUFFER_FLAG_CODEC_CONFIG` (no mid-stream pipeline flush).
+ * 1. Explicit `MediaCodecList` hardware AVC decoder picker (Moonlight MediaCodecHelper pattern):
+ *    prefers hardware-accelerated + FEATURE_LowLatency decoders, skips software decoders, and
+ *    applies ONLY the chipset-matching vendor low-latency key (Qualcomm / MediaTek / Exynos /
+ *    HiSilicon) + valid `KEY_OPERATING_RATE = 120` so `configure()` succeeds without falling back!
  * 2. Dedicated OS real-time threads (`THREAD_PRIORITY_URGENT_DISPLAY`) for Input Feeder & Output
- *    Renderer backed by a tight 6-frame `ArrayBlockingQueue` (100ms hard latency ceiling!) so
- *    Compose UI combat recompositions NEVER preempt video decoding.
- * 3. Vendor ultra-low-latency decoder keys (Android 11+ `KEY_LOW_LATENCY`, Qualcomm QTI, MediaTek,
- *    HiSilicon) with graceful fallback.
- * 4. Skip-to-latest output rendering: if multiple decoded frames are ready, older ones are dropped
- *    (`render = false`) and ONLY the newest frame is presented immediately (`render = true`).
+ *    Renderer + Android `WIFI_MODE_FULL_LOW_LATENCY` lock (eliminates 100ms Wi-Fi DTIM sleep!).
+ * 3. 32-frame burst-absorbing queue + skip-to-latest output rendering.
  */
 @Composable
 fun H264SurfaceView(
@@ -48,6 +48,7 @@ fun H264SurfaceView(
     heightHint: Int,
     onNeedKeyframe: () -> Unit,
     onFpsUpdate: (Int) -> Unit,
+    onDecoderTelemetry: (codecName: String, queueSize: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -56,11 +57,10 @@ fun H264SurfaceView(
             videoFlow = videoFlow,
             onNeedKeyframe = onNeedKeyframe,
             onFpsUpdate = onFpsUpdate,
+            onDecoderTelemetry = onDecoderTelemetry,
         )
     }
 
-    // Hold Android WIFI_MODE_FULL_LOW_LATENCY lock while streaming (Moonlight / Parsec pattern):
-    // prevents Android's Wi-Fi chip from entering 100ms DTIM power-save sleep (which spiked LAN RTT to 127ms!).
     DisposableEffect(appContext, controller) {
         val wifiLock = try {
             val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -167,19 +167,67 @@ private fun parseAnnexBAccessUnit(data: ByteArray, hintKey: Boolean): ParsedAcce
     return ParsedAccessUnit(csd = csdBytes, frame = vclBytes, isIdr = sawIdr || hintKey)
 }
 
+/**
+ * Picks the best hardware-accelerated H.264 decoder on this Android device (Moonlight pattern),
+ * prioritizing `isHardwareAccelerated` + `FEATURE_LowLatency` and avoiding software fallbacks.
+ */
+private fun findBestHardwareAvcDecoder(): String? {
+    return try {
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        var bestName: String? = null
+        var bestScore = -1
+        for (info in list) {
+            if (info.isEncoder) continue
+            val supportsAvc = info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) }
+            if (!supportsAvc) continue
+            val name = info.name
+            val lower = name.lowercase()
+            val isSw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                info.isSoftwareOnly || !info.isHardwareAccelerated
+            } else {
+                lower.startsWith("omx.google.") || lower.startsWith("c2.android.")
+            }
+            var score = if (isSw) 0 else 100
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val caps = try {
+                    info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                } catch (e: Throwable) {
+                    null
+                }
+                if (caps?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) == true) {
+                    score += 50
+                }
+            }
+            if (lower.startsWith("c2.qti.") || lower.startsWith("omx.qcom.") ||
+                lower.startsWith("c2.mtk.") || lower.startsWith("omx.mtk.") ||
+                lower.startsWith("c2.exynos.") || lower.startsWith("c2.hisi.") || lower.startsWith("omx.hisi.")
+            ) {
+                score += 20
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestName = name
+            }
+        }
+        bestName
+    } catch (e: Throwable) {
+        null
+    }
+}
+
 private class H264DecoderController(
     private val videoFlow: SharedFlow<VideoPacket>,
     private val onNeedKeyframe: () -> Unit,
     private val onFpsUpdate: (Int) -> Unit,
+    private val onDecoderTelemetry: (String, Int) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    // 32-frame burst-absorbing queue: absorbs 10-frame Wi-Fi wakeup bursts cleanly so hardware MediaCodec
-    // (300+ fps) drains them in ~20ms WITHOUT falsely triggering `synced = false` screen freezes!
     private val packetQueue = ArrayBlockingQueue<VideoPacket>(32)
 
     @Volatile private var running = false
     @Volatile private var surface: Surface? = null
     @Volatile private var codec: MediaCodec? = null
+    @Volatile private var activeCodecName: String = "unknown"
     @Volatile private var synced: Boolean = false
     @Volatile private var lastCsd: ByteArray? = null
 
@@ -187,43 +235,68 @@ private class H264DecoderController(
     private var inputThread: Thread? = null
     private var outputThread: Thread? = null
 
-    private fun buildDecoder(s: Surface, w: Int, h: Int): MediaCodec? {
-        val full = try {
-            val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                }
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
-                setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
-                setInteger("vendor.low-latency.enable", 1)
-                setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
-            }
-            c.configure(fmt, s, null, 0)
-            c.start()
-            c
-        } catch (e: Throwable) {
-            null
-        }
-        if (full != null) return full
-
+    private fun tryConfigure(
+        codecName: String?,
+        s: Surface,
+        w: Int,
+        h: Int,
+        withVendorKey: Boolean,
+        withOperatingRate: Boolean,
+    ): MediaCodec? {
+        var c: MediaCodec? = null
         return try {
-            val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            c = if (codecName != null) {
+                MediaCodec.createByCodecName(codecName)
+            } else {
+                MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            }
+            val lower = c.name.lowercase()
             val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 }
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
+                if (withOperatingRate) {
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
+                }
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
+                if (withVendorKey) {
+                    when {
+                        lower.contains("qti") || lower.contains("qcom") -> {
+                            setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+                        }
+                        lower.contains("mtk") -> {
+                            setInteger("vendor.low-latency.enable", 1)
+                        }
+                        lower.contains("exynos") -> {
+                            setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
+                        }
+                        lower.contains("hisi") -> {
+                            setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
+                        }
+                    }
+                }
             }
             c.configure(fmt, s, null, 0)
             c.start()
+            activeCodecName = c.name
             c
         } catch (e: Throwable) {
+            try {
+                c?.release()
+            } catch (ignored: Throwable) {
+                // Ignore
+            }
             null
         }
+    }
+
+    private fun buildDecoder(s: Surface, w: Int, h: Int): MediaCodec? {
+        val preferred = findBestHardwareAvcDecoder()
+        return tryConfigure(preferred, s, w, h, withVendorKey = true, withOperatingRate = true)
+            ?: tryConfigure(preferred, s, w, h, withVendorKey = false, withOperatingRate = true)
+            ?: tryConfigure(preferred, s, w, h, withVendorKey = false, withOperatingRate = false)
+            ?: tryConfigure(null, s, w, h, withVendorKey = false, withOperatingRate = false)
     }
 
     private fun submitBuffer(dec: MediaCodec, bytes: ByteArray, flags: Int): Boolean {
@@ -250,10 +323,9 @@ private class H264DecoderController(
         val decoder = buildDecoder(s, w, h) ?: return
         codec = decoder
         running = true
+        onDecoderTelemetry(activeCodecName, 0)
         onNeedKeyframe()
 
-        // 1. Collector: pushes packets into 32-frame burst queue; only trims backlog on IDR when
-        //    actually backed up (>=4 frames), never falsely freezing on small Wi-Fi jitter bursts!
         collectJob = scope.launch {
             videoFlow.collect { pkt ->
                 if (!running) return@collect
@@ -272,7 +344,6 @@ private class H264DecoderController(
             }
         }
 
-        // 2. Dedicated URGENT_DISPLAY INPUT thread (Moonlight Android pattern)
         inputThread = Thread({
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -328,7 +399,6 @@ private class H264DecoderController(
             start()
         }
 
-        // 3. Dedicated URGENT_DISPLAY OUTPUT thread (skip-to-latest immediate SurfaceFlinger render)
         outputThread = Thread({
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -359,6 +429,7 @@ private class H264DecoderController(
                         if (now - fpsWindowStart >= 1000L) {
                             val fps = (frameCount * 1000L / (now - fpsWindowStart).coerceAtLeast(1L)).toInt()
                             onFpsUpdate(fps)
+                            onDecoderTelemetry(activeCodecName, packetQueue.size)
                             frameCount = 0
                             fpsWindowStart = now
                         }

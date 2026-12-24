@@ -310,6 +310,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onCycleStreamPreset = { screenVm.cycleStreamPreset() },
                     onRequestKeyframe = { screenVm.requestKeyframe() },
                     onFpsUpdate = { screenVm.updateLiveFps(it) },
+                    onDecoderTelemetry = { c, q -> screenVm.updateDecoderTelemetry(c, q) },
                     onSetGameMode = { screenVm.setGameMode(it) },
                     onSetCameraLookMode = { screenVm.setCameraLookMode(it) },
                     onGameProfileChange = { screenVm.updateGameProfile(it) },

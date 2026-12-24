@@ -2493,6 +2493,9 @@ app.post('/api/screen/click', Pairing.requirePaired, async (req, res) => {
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+// Latest live phone-side streaming telemetry (codec name, UDP/TCP, rxFps, decFps, fecHealed, drops)
+let latestClientStreamStats = null;
+
 // List available desktop monitors and the currently captured monitor index.
 app.get('/api/screen/monitors', (req, res) => {
     const geom = HelperBridge.getGeometry();
@@ -2504,6 +2507,7 @@ app.get('/api/screen/monitors', (req, res) => {
         cursorFree: HelperBridge.isCursorFree(),
         helperVersion: HelperBridge.getHelperVersion(),
         encoder: HelperBridge.getEncoderName(),
+        clientStats: latestClientStreamStats,
         authorized: Pairing.isAuthorized(req.get('x-device-token')),
         platform: process.platform,
         activeMonitor: geom?.monitor ?? 0,
@@ -3366,6 +3370,18 @@ wss.on('connection', (ws, req) => {
                 // Phone confirmed direct Rust -> Android UDP 5002 H.264 stream is flowing:
                 // stop sending H.264 over TCP WebSocket so WS stays 100% free for <2ms inputs!
                 ws._udpVideoActive = Boolean(msg.active);
+            } else if (msg.action === 'stream_stats') {
+                latestClientStreamStats = {
+                    codec: String(msg.codec || ''),
+                    transport: String(msg.transport || ''),
+                    rxFps: Number(msg.rxFps) || 0,
+                    decFps: Number(msg.decFps) || 0,
+                    fecHealed: Number(msg.fecHealed) || 0,
+                    droppedFrames: Number(msg.droppedFrames) || 0,
+                    queueSize: Number(msg.queueSize) || 0,
+                    preset: String(msg.preset || ''),
+                    updatedAt: new Date().toISOString(),
+                };
             } else if (msg.action === 'unwatch_screen') {
                 ws._screenWatchUntil = 0;
                 ws._udpVideoActive = false;

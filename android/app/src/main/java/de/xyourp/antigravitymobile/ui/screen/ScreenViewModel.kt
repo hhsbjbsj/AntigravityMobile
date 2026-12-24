@@ -55,6 +55,8 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
     // (sent via 8-byte direct UDP 5002 when active!) so frantic combat swipes never flood Wi-Fi.
     private val pendingRelX = AtomicInteger(0)
     private val pendingRelY = AtomicInteger(0)
+    @Volatile private var activeDecoderName: String = ""
+    @Volatile private var activeDecoderQueue: Int = 0
 
     /** Active streaming preset (default: ultra-low-latency 60fps H.264 hardware decode!). */
     private val _streamPreset = MutableStateFlow(StreamQualityPreset.STREAM_60_FAST)
@@ -196,6 +198,19 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
             while (true) {
                 if (_active.value && _auto.value) {
                     repo.socket.send("""{"action":"watch_screen"}""")
+                    val st = udpReceiver.drainStats()
+                    val statsJson = buildJsonObject {
+                        put("action", "stream_stats")
+                        put("codec", activeDecoderName)
+                        put("transport", if (st.active) "udp" else "tcp")
+                        put("rxFps", (st.rxFrames + 1) / 2)
+                        put("decFps", _liveFps.value)
+                        put("fecHealed", st.fecHealed)
+                        put("droppedFrames", st.droppedFrames)
+                        put("queueSize", activeDecoderQueue)
+                        put("preset", _streamPreset.value.shortLabel)
+                    }.toString()
+                    repo.socket.send(statsJson)
                 }
                 delay(2000)
             }
@@ -259,6 +274,11 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
 
     fun updateLiveFps(fps: Int) {
         _liveFps.value = fps
+    }
+
+    fun updateDecoderTelemetry(codecName: String, queueSize: Int) {
+        activeDecoderName = codecName
+        activeDecoderQueue = queueSize
     }
 
     fun requestKeyframe() {
