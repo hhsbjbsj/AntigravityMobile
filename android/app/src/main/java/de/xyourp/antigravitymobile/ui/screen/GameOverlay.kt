@@ -134,6 +134,7 @@ fun GameOverlay(
     val pressedIds = remember { mutableStateMapOf<String, Boolean>() }
     val pressedAtMs = remember { HashMap<String, Long>() }
     val joyKnobState = remember { mutableStateOf(Offset.Zero) }
+    val joySprintingState = remember { mutableStateOf(false) }
     var selectedEditId by remember { mutableStateOf<String?>(null) }
     var drawerExpanded by remember(profile.id) { mutableStateOf(false) }
 
@@ -297,6 +298,7 @@ fun GameOverlay(
         pressedIds.clear()
         pressedAtMs.clear()
         joyKnobState.value = Offset.Zero
+        joySprintingState.value = false
     }
 
     // Smart HSR / Mouse-Lite UI mode: when PC cursor is free (turn-based combat, Simulated Universe,
@@ -379,7 +381,7 @@ fun GameOverlay(
                     Canvas(Modifier.fillMaxSize()) {
                         val r = size.minDimension / 2f
                         val knob = joyKnobState.value
-                        val sprintingGlow = profile.autoSprint && isPressed && hypot(knob.x, knob.y) >= 0.82f
+                        val sprintingGlow = profile.autoSprint && isPressed && joySprintingState.value
                         val ringColor = when {
                             isSelected -> Color(0xFFFBBF24)
                             sprintingGlow -> Color(0xFF22C55E)
@@ -507,17 +509,27 @@ fun GameOverlay(
                             setRemoteKey("s", ny > dead)
                             setRemoteKey("a", nx < -dead)
                             setRemoteKey("d", nx > dead)
-                            val mag = hypot(nx, ny)
+                            // Unclamped distance ratio:
+                            // - Star Rail (no stamina bar): triggers easily near outer ring (>= 0.84)
+                            // - Genshin / stamina games: requires deliberately pushing BEYOND the joystick
+                            //   rim (>= 1.25x radius) so normal walking never wastes stamina!
+                            val rawMag = if (joyRadius > 0f) dist / joyRadius else 0f
+                            val isHsr = latestProfile.id == "hsr"
+                            val triggerMag = if (isHsr) 0.84f else 1.25f
+                            val releaseMag = if (isHsr) 0.70f else 0.98f
                             if (latestProfile.autoSprint) {
-                                if (mag >= 0.82f && !joyAutoSprinting) {
+                                if (rawMag >= triggerMag && !joyAutoSprinting) {
                                     joyAutoSprinting = true
+                                    joySprintingState.value = true
                                     setRemoteKey("Shift", true)
-                                } else if (mag < 0.70f && joyAutoSprinting) {
+                                } else if (rawMag < releaseMag && joyAutoSprinting) {
                                     joyAutoSprinting = false
+                                    joySprintingState.value = false
                                     setRemoteKey("Shift", false)
                                 }
                             } else if (joyAutoSprinting) {
                                 joyAutoSprinting = false
+                                joySprintingState.value = false
                                 setRemoteKey("Shift", false)
                             }
                         }
@@ -526,6 +538,7 @@ fun GameOverlay(
                             joyPointer = null
                             if (joyItemId.isNotEmpty()) pressedIds.remove(joyItemId)
                             joyKnobState.value = Offset.Zero
+                            joySprintingState.value = false
                             setRemoteKey("w", false)
                             setRemoteKey("s", false)
                             setRemoteKey("a", false)
