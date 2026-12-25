@@ -25,6 +25,8 @@ data class VirtualControlItem(
     val accentHex: String = "#38BDF8",
     /** If true, stays visible even when `hideOnFreeCursor` hides exploration buttons in HSR combat/UI. */
     val keepVisibleInUi: Boolean = false,
+    /** If true, neatly tucked inside the collapsible top-left Extra-Keys Drawer (zero screen clutter during combat!). */
+    val inDrawer: Boolean = false,
 )
 
 @Serializable
@@ -70,7 +72,8 @@ data class GameProfileLibrary(
 
     /** Ensures all curated built-in profiles exist and performs one-time non-destructive key upgrades. */
     fun normalized(): GameProfileLibrary {
-        val needsV2Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
+        val needsV2Upgrade = schemaVersion < 2
+        val needsV3Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
         val byId = LinkedHashMap<String, GameOverlayProfile>()
         for (p in profiles) {
             if (p.items.isEmpty()) continue
@@ -84,20 +87,19 @@ data class GameProfileLibrary(
                 )
             }
             // One-time seamless v2.11 key补全: append missing modern Genshin (Z/T/R) & HSR (R/Tab) keys
-            // without overwriting any button coordinates the user already customized!
             if (needsV2Upgrade) {
                 val existingKeys = cur.items.map { it.key.lowercase() }.toSet()
                 val extras = ArrayList<VirtualControlItem>()
                 when (cur.id) {
                     "genshin" -> {
                         if ("z" !in existingKeys) {
-                            extras.add(VirtualControlItem("btn_z", "Z 道具", kind = "key", key = "z", x = 0.63f, y = 0.74f, sizeDp = 48f, accentHex = "#F59E0B"))
+                            extras.add(VirtualControlItem("btn_z", "Z 道具", kind = "key", key = "z", x = 0.63f, y = 0.74f, sizeDp = 48f, accentHex = "#F59E0B", inDrawer = true))
                         }
                         if ("t" !in existingKeys) {
-                            extras.add(VirtualControlItem("btn_t", "T 交互", kind = "key", key = "t", x = 0.64f, y = 0.40f, sizeDp = 46f, accentHex = "#2DD4BF"))
+                            extras.add(VirtualControlItem("btn_t", "T 交互", kind = "key", key = "t", x = 0.64f, y = 0.40f, sizeDp = 46f, accentHex = "#2DD4BF", inDrawer = true))
                         }
                         if ("r" !in existingKeys) {
-                            extras.add(VirtualControlItem("btn_r", "R 瞄准", kind = "key", key = "r", x = 0.74f, y = 0.38f, sizeDp = 46f, accentHex = "#FB7185"))
+                            extras.add(VirtualControlItem("btn_r", "R 瞄准", kind = "key", key = "r", x = 0.74f, y = 0.38f, sizeDp = 46f, accentHex = "#FB7185", inDrawer = true))
                         }
                     }
                     "hsr" -> {
@@ -105,12 +107,26 @@ data class GameProfileLibrary(
                             extras.add(VirtualControlItem("hsr_r", "R 拍/技", kind = "key", key = "r", x = 0.64f, y = 0.24f, sizeDp = 46f, accentHex = "#38BDF8", keepVisibleInUi = true))
                         }
                         if ("tab" !in existingKeys) {
-                            extras.add(VirtualControlItem("hsr_tab", "轮盘", kind = "key", key = "Tab", x = 0.26f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA"))
+                            extras.add(VirtualControlItem("hsr_tab", "轮盘", kind = "key", key = "Tab", x = 0.26f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA", inDrawer = true))
                         }
                     }
                 }
                 if (extras.isNotEmpty()) {
                     cur = cur.copy(items = cur.items + extras)
+                }
+            }
+            // One-time v2.12 declutter: tuck auxiliary/utility keys into the collapsible Extra-Keys Drawer
+            // so the main combat viewport stays 100% open & unobstructed while every key stays 1 tap away!
+            if (needsV3Upgrade && cur.items.none { it.inDrawer }) {
+                val drawerIds = when (cur.id) {
+                    "genshin" -> setOf("btn_z", "btn_t", "btn_r", "btn_m", "btn_b", "btn_alt", "btn_esc")
+                    "hsr" -> setOf("hsr_m", "hsr_alt", "hsr_tab")
+                    else -> emptySet()
+                }
+                if (drawerIds.isNotEmpty()) {
+                    cur = cur.copy(items = cur.items.map {
+                        if (it.id in drawerIds) it.copy(inDrawer = true) else it
+                    })
                 }
             }
             byId[cur.id] = cur
@@ -128,7 +144,7 @@ data class GameProfileLibrary(
     }
 }
 
-private const val CURRENT_KEYMAP_SCHEMA = 2
+private const val CURRENT_KEYMAP_SCHEMA = 3
 
 fun defaultGameProfiles(): List<GameOverlayProfile> = listOf(
     genshinPreset(),
@@ -182,11 +198,12 @@ fun genshinPreset(): GameOverlayProfile = GameOverlayProfile(
         VirtualControlItem("btn_q", "Q", kind = "key", key = "q", x = 0.82f, y = 0.50f, sizeDp = 64f, accentHex = "#FBBF24"),
         VirtualControlItem("btn_jump", "跳", kind = "key", key = "Space", x = 0.93f, y = 0.59f, sizeDp = 56f, accentHex = "#A78BFA"),
 
-        // Exploration & modern 5.x actions: Z (Gadget / long-press switch), F (Interact), T (Natlan/Special), R (Aim)
-        VirtualControlItem("btn_z", "Z 道具", kind = "key", key = "z", x = 0.63f, y = 0.74f, sizeDp = 48f, accentHex = "#F59E0B"),
+        // Core pickup button stays on screen; auxiliary keys (Z/T/R/M/B/Alt/Esc) neatly fold into
+        // the top-left Collapsible Drawer so combat vision stays 100% clean & unobstructed!
         VirtualControlItem("btn_f", "F 拾取", kind = "key", key = "f", x = 0.64f, y = 0.56f, sizeDp = 50f, accentHex = "#34D399"),
-        VirtualControlItem("btn_t", "T 交互", kind = "key", key = "t", x = 0.64f, y = 0.40f, sizeDp = 46f, accentHex = "#2DD4BF"),
-        VirtualControlItem("btn_r", "R 瞄准", kind = "key", key = "r", x = 0.74f, y = 0.38f, sizeDp = 46f, accentHex = "#FB7185"),
+        VirtualControlItem("btn_z", "Z 道具", kind = "key", key = "z", x = 0.63f, y = 0.74f, sizeDp = 48f, accentHex = "#F59E0B", inDrawer = true),
+        VirtualControlItem("btn_t", "T 交互", kind = "key", key = "t", x = 0.64f, y = 0.40f, sizeDp = 46f, accentHex = "#2DD4BF", inDrawer = true),
+        VirtualControlItem("btn_r", "R 瞄准", kind = "key", key = "r", x = 0.74f, y = 0.38f, sizeDp = 46f, accentHex = "#FB7185", inDrawer = true),
 
         // Right side party character swap 1 - 4
         VirtualControlItem("btn_1", "1", kind = "key", key = "1", x = 0.95f, y = 0.18f, sizeDp = 42f, accentHex = "#94A3B8"),
@@ -194,11 +211,11 @@ fun genshinPreset(): GameOverlayProfile = GameOverlayProfile(
         VirtualControlItem("btn_3", "3", kind = "key", key = "3", x = 0.95f, y = 0.38f, sizeDp = 42f, accentHex = "#94A3B8"),
         VirtualControlItem("btn_4", "4", kind = "key", key = "4", x = 0.95f, y = 0.48f, sizeDp = 42f, accentHex = "#94A3B8"),
 
-        // Top-left utility shortcuts
-        VirtualControlItem("btn_m", "地图", kind = "key", key = "m", x = 0.08f, y = 0.20f, sizeDp = 44f, accentHex = "#60A5FA"),
-        VirtualControlItem("btn_b", "背包", kind = "key", key = "b", x = 0.16f, y = 0.20f, sizeDp = 44f, accentHex = "#60A5FA"),
-        VirtualControlItem("btn_alt", "Alt", kind = "key", key = "Alt", x = 0.24f, y = 0.20f, sizeDp = 44f, accentHex = "#CBD5E1"),
-        VirtualControlItem("btn_esc", "Esc", kind = "key", key = "Escape", x = 0.08f, y = 0.32f, sizeDp = 44f, accentHex = "#F87171"),
+        // Utility shortcuts neatly folded in the top-left drawer
+        VirtualControlItem("btn_m", "地图", kind = "key", key = "m", x = 0.08f, y = 0.20f, sizeDp = 44f, accentHex = "#60A5FA", inDrawer = true),
+        VirtualControlItem("btn_b", "背包", kind = "key", key = "b", x = 0.16f, y = 0.20f, sizeDp = 44f, accentHex = "#60A5FA", inDrawer = true),
+        VirtualControlItem("btn_alt", "Alt", kind = "key", key = "Alt", x = 0.24f, y = 0.20f, sizeDp = 44f, accentHex = "#CBD5E1", inDrawer = true),
+        VirtualControlItem("btn_esc", "Esc", kind = "key", key = "Escape", x = 0.08f, y = 0.32f, sizeDp = 44f, accentHex = "#F87171", inDrawer = true),
     ),
 )
 
@@ -222,10 +239,10 @@ fun starRailPreset(): GameOverlayProfile = GameOverlayProfile(
         VirtualControlItem("hsr_wasd", "WASD", kind = "joystick", key = "wasd", x = 0.13f, y = 0.72f, sizeDp = 130f, accentHex = "#38BDF8"),
         VirtualControlItem("hsr_sprint", "疾跑", kind = "key", key = "Shift", x = 0.27f, y = 0.80f, sizeDp = 50f, accentHex = "#22C55E"),
 
-        // Top-left clean exploration shortcuts (Esc stays visible in combat/menus!)
-        VirtualControlItem("hsr_m", "地图", kind = "key", key = "m", x = 0.08f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA"),
-        VirtualControlItem("hsr_alt", "Alt", kind = "key", key = "Alt", x = 0.17f, y = 0.18f, sizeDp = 44f, accentHex = "#CBD5E1"),
-        VirtualControlItem("hsr_tab", "轮盘", kind = "key", key = "Tab", x = 0.26f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA"),
+        // Top-left utility shortcuts neatly folded into collapsible drawer (Esc stays always reachable!)
+        VirtualControlItem("hsr_m", "地图", kind = "key", key = "m", x = 0.08f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA", inDrawer = true),
+        VirtualControlItem("hsr_alt", "Alt", kind = "key", key = "Alt", x = 0.17f, y = 0.18f, sizeDp = 44f, accentHex = "#CBD5E1", inDrawer = true),
+        VirtualControlItem("hsr_tab", "轮盘", kind = "key", key = "Tab", x = 0.26f, y = 0.18f, sizeDp = 44f, accentHex = "#60A5FA", inDrawer = true),
         VirtualControlItem("hsr_esc", "Esc", kind = "key", key = "Escape", x = 0.08f, y = 0.32f, sizeDp = 44f, accentHex = "#F87171", keepVisibleInUi = true),
 
         // Right-bottom exploration controls (auto-hidden in combat so HSR native Skill/Basic/Ult UI is 100% clickable!)

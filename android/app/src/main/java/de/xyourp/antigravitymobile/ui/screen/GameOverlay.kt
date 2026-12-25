@@ -5,7 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,6 +125,7 @@ fun GameOverlay(
     val pressedAtMs = remember { HashMap<String, Long>() }
     val joyKnobState = remember { mutableStateOf(Offset.Zero) }
     var selectedEditId by remember { mutableStateOf<String?>(null) }
+    var drawerExpanded by remember(profile.id) { mutableStateOf(false) }
 
     // Track currently held remote keys & mouse buttons so we ALWAYS release cleanly on exit/pause
     val heldKeys = remember { linkedSetOf<String>() }
@@ -201,9 +205,10 @@ fun GameOverlay(
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        // ── VISUAL LAYER: Render all visible virtual buttons & joystick FIRST (lightweight Box, never
-        //    Material3 Surface, so play-mode touches are NEVER swallowed!) ──
-        val visibleItems = if (uiFreeMode) profile.items.filter { it.keepVisibleInUi } else profile.items
+        // ── VISUAL LAYER: Render on-screen (non-drawer) virtual buttons & joystick FIRST ──
+        val onScreenItems = profile.items.filter { !it.inDrawer }
+        val drawerItems = profile.items.filter { it.inDrawer }
+        val visibleItems = if (uiFreeMode) onScreenItems.filter { it.keepVisibleInUi } else onScreenItems
         visibleItems.forEach { item ->
             val sizeDp = item.sizeDp.dp
             val sizePx = with(density) { sizeDp.toPx() }
@@ -383,7 +388,7 @@ fun GameOverlay(
                         }
 
                         fun hitTest(pos: Offset): VirtualControlItem? {
-                            val rawItems = latestProfile.items
+                            val rawItems = latestProfile.items.filter { !it.inDrawer }
                             val items = if (latestUiFreeMode) rawItems.filter { it.keepVisibleInUi } else rawItems
                             var bestBtn: VirtualControlItem? = null
                             var bestDist = Float.MAX_VALUE
@@ -576,6 +581,99 @@ fun GameOverlay(
             )
         }
 
+        // ── COLLAPSIBLE EXTRA-KEYS DRAWER (Play Mode, ON TOP of camera layer) ──
+        // Keeps extra keys (Z gadget, T interact, R aim, M map, B bag, Alt, Esc, Tab) completely
+        // out of your combat sightline until you tap the tiny top-left "扩展 ▾" pill!
+        if (!editing && drawerItems.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 12.dp, start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = { drawerExpanded = !drawerExpanded },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (drawerExpanded) Color(0xCC1E293B) else Color(0x880F172A),
+                    border = BorderStroke(
+                        1.dp,
+                        if (drawerExpanded) Color(0xFF38BDF8).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.28f),
+                    ),
+                ) {
+                    Text(
+                        text = if (drawerExpanded) "收起 ▲" else "扩展 ▾",
+                        color = Color.White.copy(alpha = if (drawerExpanded) 1f else 0.88f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    )
+                }
+
+                if (drawerExpanded) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xCC0B1120),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            drawerItems.forEach { dItem ->
+                                val isDown = pressedIds[dItem.id] == true
+                                val dAccent = parseAccent(dItem.accentHex)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isDown) dAccent.copy(alpha = 0.86f) else Color(0xFF0F172A).copy(alpha = 0.78f),
+                                            CircleShape,
+                                        )
+                                        .border(
+                                            1.5.dp,
+                                            dAccent.copy(alpha = if (isDown) 1f else 0.78f),
+                                            CircleShape,
+                                        )
+                                        .pointerInput(dItem.id, dItem.kind, dItem.key) {
+                                            // Full press & long-press hold support (e.g. hold Z for Genshin Gadget Wheel!)
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                pressedIds[dItem.id] = true
+                                                pressedAtMs[dItem.id] = android.os.SystemClock.uptimeMillis()
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                when (dItem.kind) {
+                                                    "mouse_left" -> setRemoteMouse("left", true)
+                                                    "mouse_right" -> setRemoteMouse("right", true)
+                                                    else -> setRemoteKey(dItem.key, true)
+                                                }
+                                                waitForUpOrCancellation()
+                                                releaseButtonWithMinHold(dItem)
+                                            }
+                                        }
+                                        .padding(3.dp),
+                                ) {
+                                    Text(
+                                        text = dItem.label,
+                                        color = Color.White,
+                                        fontSize = if (dItem.label.length >= 3) 10.sp else 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ── EDIT MODE FLOATING CONTROL BAR ──
         if (editing) {
             Surface(
@@ -688,6 +786,11 @@ fun GameOverlay(
                                 colors = SliderDefaults.colors(thumbColor = Color(0xFFFBBF24), activeTrackColor = Color(0xFFFBBF24)),
                             )
                             if (selected.kind != "joystick") {
+                                EditorPill(if (selected.inDrawer) "📦 已在扩展栏 · 点此移出" else "📍 常驻屏幕 · 点此收入扩展栏") {
+                                    onProfileChange(profile.copy(items = profile.items.map {
+                                        if (it.id == selected.id) it.copy(inDrawer = !it.inDrawer) else it
+                                    }))
+                                }
                                 IconButton(
                                     onClick = {
                                         onProfileChange(profile.copy(items = profile.items.filterNot { it.id == selected.id }))
@@ -736,6 +839,18 @@ fun GameOverlay(
                             }
                         }
                     } else {
+                        if (drawerItems.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                Text("扩展栏内按键(点击编辑/移出):", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                drawerItems.forEach { d ->
+                                    EditorPill(d.label) { selectedEditId = d.id }
+                                }
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
