@@ -37,6 +37,7 @@ class HardwareGamepadController(
     private val onRelButton: (String, Boolean) -> Unit,
     private val sensitivityProvider: () -> Float = { 1.35f },
     private val profileIdProvider: () -> String = { "genshin" },
+    private val onGamepadActive: () -> Unit = {},
 ) {
     private val heldKeys = HashSet<String>()
     private val heldMouse = HashSet<String>()
@@ -136,6 +137,7 @@ class HardwareGamepadController(
             KeyEvent.KEYCODE_DPAD_LEFT -> setKey("4", down)
             else -> return false
         }
+        if (down) onGamepadActive()
         return true
     }
 
@@ -190,6 +192,11 @@ class HardwareGamepadController(
         if (newR2 != r2Held) {
             r2Held = newR2
             setMouse("left", newR2)
+        }
+        if (lx != 0f || ly != 0f || rightStickX != 0f || rightStickY != 0f ||
+            abs(hatX) > 0.5f || abs(hatY) > 0.5f || newL2 || newR2
+        ) {
+            onGamepadActive()
         }
         return true
     }

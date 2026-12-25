@@ -118,6 +118,7 @@ fun ScreenScreen(
     gameProfile: GameOverlayProfile,
     gameProfiles: List<GameOverlayProfile> = defaultGameProfiles(),
     audioEnabled: Boolean = true,
+    gamepadActive: Boolean = false,
     autoRefresh: Boolean,
     cursorSize: Int,
     cursorAlpha: Float,
@@ -150,7 +151,8 @@ fun ScreenScreen(
     onDeleteGameProfile: (String) -> Unit = {},
     onResetGameProfile: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
-    onKeyHold: (String, Boolean) -> Unit,
+    onRestoreTouchOverlay: () -> Unit = {},
+    onKeyHold: (String, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRelMove: (Int, Int) -> Unit,
     onRelButton: (String, Boolean) -> Unit,
     onSetMouseMode: (Boolean) -> Unit,
@@ -871,12 +873,14 @@ fun ScreenScreen(
                     allProfiles = gameProfiles,
                     editing = editingKeymap,
                     autoMapDrag = cursorFree,
+                    gamepadActive = gamepadActive,
                     contentAspect = imgAspect,
                     onProfileChange = onGameProfileChange,
                     onSelectProfile = onSelectGameProfile,
                     onCreateProfile = onCreateGameProfile,
                     onDeleteProfile = onDeleteGameProfile,
                     onResetProfile = onResetGameProfile,
+                    onRestoreTouchOverlay = onRestoreTouchOverlay,
                     onFinishEditing = {
                         onGameProfileSave(gameProfile)
                         editingKeymap = false

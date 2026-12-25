@@ -58,6 +58,10 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         onAudioPacket = { buf, len -> audioPlayer.enqueue(buf, len) },
     )
 
+    private val _gamepadActive = MutableStateFlow(false)
+    /** True once a physical Bluetooth/USB-C controller sends live input (auto-hides touch overlay!). */
+    val gamepadActive: StateFlow<Boolean> = _gamepadActive.asStateFlow()
+
     private val hardwareGamepad = HardwareGamepadController(
         scope = viewModelScope,
         onKeyHold = { key, down -> keyHold(key, down) },
@@ -65,7 +69,12 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         onRelButton = { btn, down -> relButton(btn, down) },
         sensitivityProvider = { _gameProfile.value.cameraSensitivity },
         profileIdProvider = { _gameProfile.value.id },
+        onGamepadActive = { if (!_gamepadActive.value) _gamepadActive.value = true },
     )
+
+    fun clearGamepadActive() {
+        _gamepadActive.value = false
+    }
 
     private var lastAutoDetectedGame: String? = null
 
@@ -315,6 +324,7 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
             hardwareGamepad.attach()
         } else {
             hardwareGamepad.detach()
+            _gamepadActive.value = false
             _liveFps.value = 0
         }
         updateWatching()
@@ -458,13 +468,22 @@ class ScreenViewModel(private val repo: AppRepository) : ViewModel() {
         repo.socket.send(payload)
     }
 
-    /** Ultra-low-latency WS press/release keyboard hold for game controls (WASD/E/Q/Space/1-4). */
-    fun keyHold(key: String, down: Boolean) {
+    /** Ultra-low-latency WS press/release keyboard hold for game controls (WASD/E/Q/Space/1-4 + Alt/Ctrl/Shift combos). */
+    fun keyHold(
+        key: String,
+        down: Boolean,
+        ctrl: Boolean = false,
+        alt: Boolean = false,
+        shift: Boolean = false,
+    ) {
         val token = repo.socket.deviceToken()
         val payload = buildJsonObject {
             put("action", "key")
             put("key", key)
             put("down", down)
+            if (ctrl) put("ctrl", true)
+            if (alt) put("alt", true)
+            if (shift) put("shift", true)
             if (token.isNotBlank()) put("token", token)
         }.toString()
         repo.socket.send(payload)

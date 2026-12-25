@@ -63,10 +63,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private data class RemoteKeySpec(
+    val key: String,
+    val ctrl: Boolean = false,
+    val alt: Boolean = false,
+    val shift: Boolean = false,
+)
 
 private fun parseAccent(hex: String): Color = runCatching {
     Color(android.graphics.Color.parseColor(hex))
@@ -90,14 +98,16 @@ fun GameOverlay(
     allProfiles: List<GameOverlayProfile> = defaultGameProfiles(),
     editing: Boolean,
     autoMapDrag: Boolean = false,
+    gamepadActive: Boolean = false,
     contentAspect: Float = 16f / 9f,
     onProfileChange: (GameOverlayProfile) -> Unit,
     onSelectProfile: (String) -> Unit = {},
     onCreateProfile: () -> Unit = {},
     onDeleteProfile: (String) -> Unit = {},
     onResetProfile: () -> Unit = {},
+    onRestoreTouchOverlay: () -> Unit = {},
     onFinishEditing: () -> Unit,
-    onKeyHold: (key: String, down: Boolean) -> Unit,
+    onKeyHold: (key: String, down: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean) -> Unit,
     onRelMove: (dx: Int, dy: Int) -> Unit,
     onRelButton: (button: String, down: Boolean) -> Unit,
     onMouseAbsolute: (type: String, nx: Float, ny: Float, button: String) -> Unit = { _, _, _, _ -> },
@@ -128,17 +138,21 @@ fun GameOverlay(
     var drawerExpanded by remember(profile.id) { mutableStateOf(false) }
 
     // Track currently held remote keys & mouse buttons so we ALWAYS release cleanly on exit/pause
-    val heldKeys = remember { linkedSetOf<String>() }
+    val heldKeys = remember { linkedSetOf<RemoteKeySpec>() }
     val heldMouseButtons = remember { linkedSetOf<String>() }
+    val longPressJobs = remember { HashMap<String, Job>() }
+    val activeItemSpecs = remember { HashMap<String, RemoteKeySpec>() }
 
-    fun setRemoteKey(key: String, down: Boolean) {
-        if (key.isBlank()) return
+    fun setRemoteSpec(spec: RemoteKeySpec, down: Boolean) {
+        if (spec.key.isBlank()) return
         if (down) {
-            if (heldKeys.add(key)) latestOnKeyHold(key, true)
+            if (heldKeys.add(spec)) latestOnKeyHold(spec.key, true, spec.ctrl, spec.alt, spec.shift)
         } else {
-            if (heldKeys.remove(key)) latestOnKeyHold(key, false)
+            if (heldKeys.remove(spec)) latestOnKeyHold(spec.key, false, spec.ctrl, spec.alt, spec.shift)
         }
     }
+
+    fun setRemoteKey(key: String, down: Boolean) = setRemoteSpec(RemoteKeySpec(key), down)
 
     fun setRemoteMouse(button: String, down: Boolean) {
         if (down) {
@@ -148,8 +162,62 @@ fun GameOverlay(
         }
     }
 
+    /** Zero-space Genshin Alt+1~4 burst: quick tap sends 1..4; holding >=220ms fires Alt+1..4 instant Burst! */
+    fun isGenshinQuickBurstSlot(item: VirtualControlItem): Boolean {
+        return latestProfile.id == "genshin" &&
+            item.kind == "key" &&
+            !item.ctrl && !item.alt && !item.shift &&
+            item.key in setOf("1", "2", "3", "4")
+    }
+
+    fun pressControlItem(item: VirtualControlItem) {
+        pressedIds[item.id] = true
+        pressedAtMs[item.id] = android.os.SystemClock.uptimeMillis()
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (isGenshinQuickBurstSlot(item)) {
+            longPressJobs.remove(item.id)?.cancel()
+            activeItemSpecs.remove(item.id)
+            setRemoteSpec(RemoteKeySpec(item.key), false)
+            longPressJobs[item.id] = coroutineScope.launch {
+                delay(220L)
+                if (pressedAtMs[item.id] != null) {
+                    val burstSpec = RemoteKeySpec(item.key, alt = true)
+                    activeItemSpecs[item.id] = burstSpec
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    setRemoteSpec(burstSpec, true)
+                }
+            }
+            return
+        }
+        when (item.kind) {
+            "mouse_left" -> setRemoteMouse("left", true)
+            "mouse_right" -> setRemoteMouse("right", true)
+            else -> {
+                val spec = RemoteKeySpec(item.key, item.ctrl, item.alt, item.shift)
+                activeItemSpecs[item.id] = spec
+                setRemoteSpec(spec, true)
+            }
+        }
+    }
+
     fun releaseButtonWithMinHold(item: VirtualControlItem) {
         val downAt = pressedAtMs.remove(item.id) ?: 0L
+        val pendingJob = longPressJobs.remove(item.id)
+        if (pendingJob != null && pendingJob.isActive) {
+            // Lifted before 220ms long-press threshold -> fire crisp normal 1/2/3/4 character swap!
+            pendingJob.cancel()
+            val tapSpec = RemoteKeySpec(item.key)
+            setRemoteSpec(tapSpec, true)
+            coroutineScope.launch {
+                delay(65L)
+                if (pressedAtMs[item.id] == null) {
+                    pressedIds.remove(item.id)
+                    setRemoteSpec(tapSpec, false)
+                }
+            }
+            return
+        }
+        val activeSpec = activeItemSpecs.remove(item.id) ?: RemoteKeySpec(item.key, item.ctrl, item.alt, item.shift)
         val elapsed = android.os.SystemClock.uptimeMillis() - downAt
         val remaining = (65L - elapsed).coerceAtLeast(0L)
         if (remaining == 0L) {
@@ -157,7 +225,7 @@ fun GameOverlay(
             when (item.kind) {
                 "mouse_left" -> setRemoteMouse("left", false)
                 "mouse_right" -> setRemoteMouse("right", false)
-                else -> setRemoteKey(item.key, false)
+                else -> setRemoteSpec(activeSpec, false)
             }
         } else {
             // Keep key/button held for at least 65ms (~4 game frames) so Unity/Genshin Impact
@@ -169,7 +237,7 @@ fun GameOverlay(
                     when (item.kind) {
                         "mouse_left" -> setRemoteMouse("left", false)
                         "mouse_right" -> setRemoteMouse("right", false)
-                        else -> setRemoteKey(item.key, false)
+                        else -> setRemoteSpec(activeSpec, false)
                     }
                 }
             }
@@ -177,7 +245,10 @@ fun GameOverlay(
     }
 
     fun releaseAllHeld() {
-        heldKeys.toList().forEach { setRemoteKey(it, false) }
+        longPressJobs.values.forEach { it.cancel() }
+        longPressJobs.clear()
+        activeItemSpecs.clear()
+        heldKeys.toList().forEach { setRemoteSpec(it, false) }
         heldMouseButtons.toList().forEach { setRemoteMouse(it, false) }
         pressedIds.clear()
         pressedAtMs.clear()
@@ -187,13 +258,19 @@ fun GameOverlay(
     // Smart HSR / Mouse-Lite UI mode: when PC cursor is free (turn-based combat, Simulated Universe,
     // menus, dialogue), hide exploration buttons so native game UI is 100% unobstructed & clickable!
     val uiFreeMode = !editing && profile.hideOnFreeCursor && autoMapDrag
+    val hideForGamepad = !editing && gamepadActive
     val latestUiFreeMode by rememberUpdatedState(uiFreeMode)
+    val latestHideForGamepad by rememberUpdatedState(hideForGamepad)
 
-    LaunchedEffect(uiFreeMode) {
-        if (uiFreeMode) {
-            // Release any held exploration keys (e.g. WASD/Shift) cleanly on combat/menu entry!
+    LaunchedEffect(uiFreeMode, hideForGamepad, profile.id) {
+        if (uiFreeMode || hideForGamepad) {
+            // Release any held exploration keys (e.g. WASD/Shift) cleanly on combat/menu/gamepad entry!
             releaseAllHeld()
         }
+    }
+
+    LaunchedEffect(profile.id) {
+        releaseAllHeld()
     }
 
     DisposableEffect(editing) {
@@ -208,7 +285,11 @@ fun GameOverlay(
         // ── VISUAL LAYER: Render on-screen (non-drawer) virtual buttons & joystick FIRST ──
         val onScreenItems = profile.items.filter { !it.inDrawer }
         val drawerItems = profile.items.filter { it.inDrawer }
-        val visibleItems = if (uiFreeMode) onScreenItems.filter { it.keepVisibleInUi } else onScreenItems
+        val visibleItems = when {
+            hideForGamepad -> emptyList()
+            uiFreeMode -> onScreenItems.filter { it.keepVisibleInUi }
+            else -> onScreenItems
+        }
         visibleItems.forEach { item ->
             val sizeDp = item.sizeDp.dp
             val sizePx = with(density) { sizeDp.toPx() }
@@ -253,23 +334,29 @@ fun GameOverlay(
                     val alpha = if (editing) 0.92f else profile.opacity
                     Canvas(Modifier.fillMaxSize()) {
                         val r = size.minDimension / 2f
+                        val knob = joyKnobState.value
+                        val sprintingGlow = profile.autoSprint && isPressed && hypot(knob.x, knob.y) >= 0.88f
+                        val ringColor = when {
+                            isSelected -> Color(0xFFFBBF24)
+                            sprintingGlow -> Color(0xFF22C55E)
+                            else -> accent
+                        }
                         drawCircle(
                             color = Color.Black.copy(alpha = 0.34f * alpha),
                             radius = r,
                         )
                         drawCircle(
-                            color = (if (isSelected) Color(0xFFFBBF24) else accent).copy(alpha = (if (isPressed || isSelected) 0.95f else 0.55f) * alpha),
+                            color = ringColor.copy(alpha = (if (isPressed || isSelected) 0.95f else 0.55f) * alpha),
                             radius = r - 2.dp.toPx(),
-                            style = Stroke(width = if (isSelected) 3.dp.toPx() else 2.dp.toPx()),
+                            style = Stroke(width = if (isSelected || sprintingGlow) 3.dp.toPx() else 2.dp.toPx()),
                         )
                         val knobR = r * 0.36f
-                        val knob = joyKnobState.value
                         val knobCenter = Offset(
                             center.x + knob.x * (r - knobR),
                             center.y + knob.y * (r - knobR),
                         )
                         drawCircle(
-                            color = accent.copy(alpha = (if (isPressed) 0.85f else 0.50f) * alpha),
+                            color = (if (sprintingGlow) Color(0xFF22C55E) else accent).copy(alpha = (if (isPressed) 0.85f else 0.50f) * alpha),
                             radius = knobR,
                             center = knobCenter,
                         )
@@ -335,6 +422,7 @@ fun GameOverlay(
                         var joyCenter = Offset.Zero
                         var joyRadius = 100f
                         var joyItemId = ""
+                        var joyAutoSprinting = false
 
                         var camPointer: PointerId? = null
                         var camLastPos = Offset.Zero
@@ -375,6 +463,19 @@ fun GameOverlay(
                             setRemoteKey("s", ny > dead)
                             setRemoteKey("a", nx < -dead)
                             setRemoteKey("d", nx > dead)
+                            val mag = hypot(nx, ny)
+                            if (latestProfile.autoSprint) {
+                                if (mag >= 0.88f && !joyAutoSprinting) {
+                                    joyAutoSprinting = true
+                                    setRemoteKey("Shift", true)
+                                } else if (mag < 0.78f && joyAutoSprinting) {
+                                    joyAutoSprinting = false
+                                    setRemoteKey("Shift", false)
+                                }
+                            } else if (joyAutoSprinting) {
+                                joyAutoSprinting = false
+                                setRemoteKey("Shift", false)
+                            }
                         }
 
                         fun releaseJoystick() {
@@ -385,9 +486,14 @@ fun GameOverlay(
                             setRemoteKey("s", false)
                             setRemoteKey("a", false)
                             setRemoteKey("d", false)
+                            if (joyAutoSprinting) {
+                                joyAutoSprinting = false
+                                setRemoteKey("Shift", false)
+                            }
                         }
 
                         fun hitTest(pos: Offset): VirtualControlItem? {
+                            if (latestHideForGamepad) return null
                             val rawItems = latestProfile.items.filter { !it.inDrawer }
                             val items = if (latestUiFreeMode) rawItems.filter { it.keepVisibleInUi } else rawItems
                             var bestBtn: VirtualControlItem? = null
@@ -455,14 +561,7 @@ fun GameOverlay(
                                                 updateJoystick(pos)
                                             } else if (hit.kind != "joystick") {
                                                 btnPointers[pid] = hit
-                                                pressedIds[hit.id] = true
-                                                pressedAtMs[hit.id] = android.os.SystemClock.uptimeMillis()
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                when (hit.kind) {
-                                                    "mouse_left" -> setRemoteMouse("left", true)
-                                                    "mouse_right" -> setRemoteMouse("right", true)
-                                                    else -> setRemoteKey(hit.key, true)
-                                                }
+                                                pressControlItem(hit)
                                             }
                                         } else if (camPointer == null) {
                                             camPointer = pid
@@ -584,7 +683,7 @@ fun GameOverlay(
         // ── COLLAPSIBLE EXTRA-KEYS DRAWER (Play Mode, ON TOP of camera layer) ──
         // Keeps extra keys (Z gadget, T interact, R aim, M map, B bag, Alt, Esc, Tab) completely
         // out of your combat sightline until you tap the tiny top-left "扩展 ▾" pill!
-        if (!editing && drawerItems.isNotEmpty()) {
+        if (!editing && !hideForGamepad && drawerItems.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -639,19 +738,12 @@ fun GameOverlay(
                                             dAccent.copy(alpha = if (isDown) 1f else 0.78f),
                                             CircleShape,
                                         )
-                                        .pointerInput(dItem.id, dItem.kind, dItem.key) {
+                                        .pointerInput(dItem.id, dItem.kind, dItem.key, dItem.ctrl, dItem.alt, dItem.shift) {
                                             // Full press & long-press hold support (e.g. hold Z for Genshin Gadget Wheel!)
                                             awaitEachGesture {
                                                 val down = awaitFirstDown(requireUnconsumed = false)
                                                 down.consume()
-                                                pressedIds[dItem.id] = true
-                                                pressedAtMs[dItem.id] = android.os.SystemClock.uptimeMillis()
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                when (dItem.kind) {
-                                                    "mouse_left" -> setRemoteMouse("left", true)
-                                                    "mouse_right" -> setRemoteMouse("right", true)
-                                                    else -> setRemoteKey(dItem.key, true)
-                                                }
+                                                pressControlItem(dItem)
                                                 waitForUpOrCancellation()
                                                 releaseButtonWithMinHold(dItem)
                                             }
@@ -671,6 +763,26 @@ fun GameOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        // ── WHISPER-SUBTLE PHYSICAL GAMEPAD RESTORE PILL (only shown when controller auto-hid touch buttons) ──
+        if (hideForGamepad) {
+            Surface(
+                onClick = onRestoreTouchOverlay,
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0x660F172A),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 10.dp),
+            ) {
+                Text(
+                    text = "🎮 手柄直连中 · 恢复触控",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
             }
         }
 
@@ -731,6 +843,9 @@ fun GameOverlay(
                         }
                         EditorPill(if (profile.hideOnFreeCursor) "👁 界面自动隐藏:开" else "👁 界面自动隐藏:关") {
                             onProfileChange(profile.copy(hideOnFreeCursor = !profile.hideOnFreeCursor))
+                        }
+                        EditorPill(if (profile.autoSprint) "🏃 满推疾跑:开" else "🏃 满推疾跑:关") {
+                            onProfileChange(profile.copy(autoSprint = !profile.autoSprint))
                         }
                         EditorPill("➕ 加按键") {
                             val newId = "custom_${System.currentTimeMillis() % 100000}"
@@ -809,12 +924,24 @@ fun GameOverlay(
                             ) {
                                 BINDABLE_KEYS.forEach { (spec, title) ->
                                     val parts = spec.split(":")
-                                    val kKind = parts[0]
-                                    val kKey = parts[1]
-                                    val active = selected.kind == kKind && selected.key.equals(kKey, ignoreCase = true)
+                                    val isCombo = parts[0] == "combo" && parts.size >= 3
+                                    val kKind = if (isCombo) "key" else parts[0]
+                                    val kCtrl = isCombo && parts[1] == "ctrl"
+                                    val kAlt = isCombo && parts[1] == "alt"
+                                    val kShift = isCombo && parts[1] == "shift"
+                                    val kKey = if (isCombo) parts[2] else parts[1]
+                                    val active = selected.kind == kKind &&
+                                        selected.key.equals(kKey, ignoreCase = true) &&
+                                        selected.ctrl == kCtrl &&
+                                        selected.alt == kAlt &&
+                                        selected.shift == kShift
                                     Surface(
                                         onClick = {
                                             val shortLabel = when {
+                                                kAlt && kKey == "Tab" -> "切窗"
+                                                kAlt -> "Alt+${kKey.uppercase()}"
+                                                kCtrl -> "Ctrl+${kKey.uppercase()}"
+                                                kShift -> "Shift+${kKey.uppercase()}"
                                                 kKind == "mouse_left" -> "普攻"
                                                 kKind == "mouse_right" -> "冲刺"
                                                 kKey == "Space" -> "跳"
@@ -822,7 +949,16 @@ fun GameOverlay(
                                                 else -> kKey.uppercase()
                                             }
                                             onProfileChange(profile.copy(items = profile.items.map {
-                                                if (it.id == selected.id) it.copy(kind = kKind, key = kKey, label = shortLabel) else it
+                                                if (it.id == selected.id) {
+                                                    it.copy(
+                                                        kind = kKind,
+                                                        key = kKey,
+                                                        ctrl = kCtrl,
+                                                        alt = kAlt,
+                                                        shift = kShift,
+                                                        label = shortLabel,
+                                                    )
+                                                } else it
                                             }))
                                         },
                                         shape = RoundedCornerShape(10.dp),

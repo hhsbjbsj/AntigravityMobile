@@ -100,6 +100,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     val gameLibrary by screenVm.gameLibrary.collectAsStateWithLifecycle()
     val gameProfile by screenVm.gameProfile.collectAsStateWithLifecycle()
     val audioEnabled by screenVm.audioEnabled.collectAsStateWithLifecycle()
+    val gamepadActive by screenVm.gamepadActive.collectAsStateWithLifecycle()
     val screenAuto by screenVm.autoRefresh.collectAsStateWithLifecycle()
     val cursorSize by screenVm.cursorSize.collectAsStateWithLifecycle()
     val cursorAlpha by screenVm.cursorAlpha.collectAsStateWithLifecycle()
@@ -293,6 +294,7 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     gameProfile = gameProfile,
                     gameProfiles = gameLibrary.profiles,
                     audioEnabled = audioEnabled,
+                    gamepadActive = gamepadActive,
                     autoRefresh = screenAuto,
                     cursorSize = cursorSize,
                     cursorAlpha = cursorAlpha,
@@ -325,7 +327,8 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     onDeleteGameProfile = { screenVm.deleteGameProfile(it) },
                     onResetGameProfile = { screenVm.resetActiveGameProfile() },
                     onToggleAudio = { screenVm.toggleAudio() },
-                    onKeyHold = { key, down -> screenVm.keyHold(key, down) },
+                    onRestoreTouchOverlay = { screenVm.clearGamepadActive() },
+                    onKeyHold = { key, down, ctrl, alt, shift -> screenVm.keyHold(key, down, ctrl, alt, shift) },
                     onRelMove = { dx, dy -> screenVm.relMove(dx, dy) },
                     onRelButton = { btn, down -> screenVm.relButton(btn, down) },
                     onSetMouseMode = { screenVm.setMouseMode(it) },

@@ -25,7 +25,7 @@ jobs:
       - name: Extract App Version
         id: meta
         run: |
-          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts || echo "1.4.0")
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts || echo "3.0.0")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
@@ -79,7 +79,7 @@ jobs:
         shell: pwsh
         run: |
           $m = Select-String -Path android/app/build.gradle.kts -Pattern 'versionName\s*=\s*"([^"]+)"'
-          $ver = if ($m) { $m.Matches[0].Groups[1].Value } else { "1.4.0" }
+          $ver = if ($m) { $m.Matches[0].Groups[1].Value } else { "3.0.0" }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Cache Rust Build Artifacts
@@ -119,7 +119,7 @@ jobs:
             "         确保电脑已安装 Node.js 18+（https://nodejs.org/）与 Google Antigravity。",
             "",
             "【第 2 步】直接双击根目录的「点我一键启动.bat」",
-            "         - 弹出 Windows 管理员权限框时请点「是」（解锁所有窗口鼠标控制）",
+            "         - 弹出 Windows 管理员权限框时请点「是」（解锁所有游戏与高权限窗口鼠标控制）",
             "         - 首次运行会自动装依赖、在右下角托盘静默运行，并自动弹出高清二维码网页",
             "         - （即使把文件夹交给 AI 执行 npm install && npm start，现在也会自动拉起桌面控制引擎）",
             "",
@@ -142,121 +142,6 @@ jobs:
           path: dist-zip/*.zip
           retention-days: 30
 
-  build-macos:
-    name: Build macOS Portable Bundle
-    runs-on: macos-15-intel
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Extract App Version
-        id: meta
-        run: |
-          VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' android/app/build.gradle.kts | head -n 1 | cut -d'"' -f2 || echo "1.9.4")
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Rust Build Artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust-helper
-          prefix-key: "v2-macos-15-intel"
-
-      - name: Build macOS desktop-helper (Universal arm64 + x86_64)
-        working-directory: rust-helper
-        run: |
-          set -o pipefail
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin || true
-          mkdir -p target/release
-          ARM_OK=0
-          X86_OK=0
-          if cargo build --release --target aarch64-apple-darwin 2>&1 | tee arm64.log; then ARM_OK=1; fi
-          if cargo build --release --target x86_64-apple-darwin 2>&1 | tee x86.log; then X86_OK=1; fi
-          if [ "$ARM_OK" -eq 1 ] && [ "$X86_OK" -eq 1 ]; then
-            lipo -create \
-              target/aarch64-apple-darwin/release/desktop-helper \
-              target/x86_64-apple-darwin/release/desktop-helper \
-              -output target/release/desktop-helper
-            echo "Built macOS Universal binary (arm64 + x86_64)"
-          elif [ "$ARM_OK" -eq 1 ]; then
-            cp target/aarch64-apple-darwin/release/desktop-helper target/release/desktop-helper
-            echo "Built macOS arm64 binary"
-          elif [ "$X86_OK" -eq 1 ]; then
-            cp target/x86_64-apple-darwin/release/desktop-helper target/release/desktop-helper
-            echo "Built macOS x86_64 binary"
-          else
-            grep -E '^error(\[|:)|--> ' arm64.log x86.log | head -n 25 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-            echo "Both macOS targets failed" >&2
-            exit 1
-          fi
-          chmod +x target/release/desktop-helper
-          file target/release/desktop-helper
-
-      - name: Assemble Clean macOS Portable Bundle
-        run: |
-          VER="${{ steps.meta.outputs.version }}"
-          STAGE="dist-mac/AntigravityMobile-macOS"
-          mkdir -p "$STAGE/rust-helper/target/release"
-
-          cp "点我一键启动-macOS.command" "$STAGE/"
-          cp "package.json" "$STAGE/"
-          cp "package-lock.json" "$STAGE/"
-          cp "README.md" "$STAGE/"
-          cp -R "src" "$STAGE/src"
-          cp -R "public" "$STAGE/public"
-          cp -R "scripts" "$STAGE/scripts"
-          cp "rust-helper/target/release/desktop-helper" "$STAGE/rust-helper/target/release/"
-
-          # Ensure LF line endings & executable bits on all macOS shell scripts and binary
-          perl -pi -e 's/\r\n/\n/g' "$STAGE/点我一键启动-macOS.command" "$STAGE/scripts/start-bridge.sh" "$STAGE/scripts/install-macos.sh"
-          chmod +x "$STAGE/点我一键启动-macOS.command" "$STAGE/scripts/start-bridge.sh" "$STAGE/scripts/install-macos.sh" "$STAGE/rust-helper/target/release/desktop-helper"
-
-          cat > "$STAGE/使用说明.txt" <<EOF
-          Antigravity 手机伴侣 v${VER} — macOS 极简 3 步使用指南
-          ================================================================
-
-          【第 1 步】双击解压本压缩包，确保电脑已安装 Node.js 18+（brew install node）与 Antigravity。
-
-          【第 2 步】双击根目录的「点我一键启动-macOS.command」
-                   - 如提示「无法验证开发者」，请右键点击该文件 → 选「打开」即可放行
-                   - 首次运行会自动装依赖、启动原生 macOS 控屏引擎并弹出高清二维码网页
-                   - （即使把文件夹交给 AI 运行 npm install && npm start，也会自动拉起 macOS 桌面控制引擎）
-
-          【第 3 步】授权 macOS 控屏权限（非常重要！）
-                   如果手机能看到屏幕但鼠标点不动，请打开 Mac：
-                   「系统设置 → 隐私与安全性 → 屏幕录制」与「辅助功能」
-                   勾选「终端 (Terminal)」和「desktop-helper」，然后重新双击启动即可！
-          EOF
-
-          mkdir -p dist-mac-zip
-          (cd "$STAGE" && zip -r "../../dist-mac-zip/AntigravityMobile-v${VER}-macOS.zip" .)
-
-      - name: Upload macOS Portable Bundle Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AntigravityMobile-v${{ steps.meta.outputs.version }}-macOS-ZIP
-          path: dist-mac-zip/*.zip
-          retention-days: 30
-
-      - name: Attach macOS Bundle to GitHub Release
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VER: ${{ steps.meta.outputs.version }}
-          REPO: ${{ github.repository }}
-        run: |
-          TAG="v${VER}"
-          for i in $(seq 1 12); do
-            if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-              gh release upload "$TAG" dist-mac-zip/*.zip -R "$REPO" --clobber
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Release $TAG not created yet; macOS zip remains available as workflow artifact."
-
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
@@ -278,30 +163,31 @@ jobs:
         run: |
           TAG="v${VER}"
           NOTES=$(cat <<EOF
-          ## Antigravity Mobile 移动伴侣 ${TAG}（中文全平台版）
+          ## Antigravity Mobile 移动伴侣 ${TAG}（Windows + Android 中文旗舰版）
 
-          直接下载对应平台安装包即可开箱使用（无需安装 Rust 或 Android Studio）：
+          直接下载对应安装包即可开箱使用（无需安装 Rust 或 Android Studio）：
 
-          - **📱 安卓客户端**：\`AntigravityMobile-${TAG}-Android.apk\`（纯净原生反重力图标，支持应用内一键更新）
-          - **💻 Windows 便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（静态编译免 VC++ 运行库，解压后双击 \`点我一键启动.bat\` 即可托盘运行）
-          - **🍎 macOS 便携包**：\`AntigravityMobile-${TAG}-macOS.zip\`（原生 Retina 多屏控屏引擎，解压后双击 \`点我一键启动-macOS.command\` 即可运行）
+          - **📱 安卓客户端**：\`AntigravityMobile-${TAG}-Android.apk\`（纯净原生反重力图标，永久固定签名支持应用内直接覆盖更新）
+          - **💻 Windows 便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（静态编译免 VC++ 运行库，解压后双击 \`点我一键启动.bat\` 即可零黑窗托盘运行）
 
-          ### 核心特性
-          - 🎮 **极速 60fps 硬件 H.264 游戏串流 + 原神虚拟按键映射（v2.0 重磅）**：Rust 多线程零分配直转 BGRA→I420 H.264 + Android 硬件 `MediaCodec` (`KEY_LOW_LATENCY`) 零拷贝直出 `SurfaceView`；内置**原神专属 / 通用动作 FPS 预设**（360° WASD 摇杆、右屏 3D 相对视角滑动、普攻长按重击 / E / Q / 冲刺 / 跳跃 / 1-4 切人 / Win32 硬件扫描码注入），支持全自由拖拽自定义键位布局与灵敏度保存
-          - 🤖 **模型切换 + GPT 风格推理强度滑块**：对话输入框上方一键调节 Gemini / Claude / Orchestrator 模型及 4 档推理深度（低 / 中 / 高 / 超高）
-          - 📖 **ChatGPT 级原生排版**：全新 Compose 富文本渲染引擎，清晰段落留白、列表悬挂缩进、行内代码高亮与一键复制代码块
-          - 📊 **Antigrative 用量仪表盘 + 4×2 桌面小组件**：实时 TPS / 缓存命中率 / 12 周热力图 / 14 天冰山图 / 24h 作息与模型费用拆解
-          - 🖥️ **全平台双屏远程控屏**：支持 Windows（DXGI + Win32 原生拖拽 + UAC 高权限窗口控制）与 macOS（Apple 原生 GPU ScreenCaptureKit 录屏 + 纯 CoreGraphics 丝滑控屏）
-          - ⚡ **极速自愈重连 + 双网无感切换**：系统级监听 Wi-Fi / 5G / Tailscale VPN 变化秒重连，断网自动在局域网与 Tailscale 间并行探活切换，服务端 15 秒心跳清理僵死连接
-          - ☕ **Win + Mac 双系统防休眠防锁屏挂机**：桌面引擎自动保持系统与屏幕唤醒（可在手机设置中一键开关），挂机跑 AI 不再因休眠/锁屏黑屏断连
-          - 🔑 **永久固定应用签名**：内置固定签名密钥，从此版本起 GitHub 手动下载与应用内检查更新均可直接覆盖安装，不再提示签名冲突
-          - 🔔 **可交互通知与 Android 16 实况胶囊** · **实时步骤清单与定时倒计时** · **局域网 1 键发现 + 扫码秒连 + 多主机切换 + 会话内 Diff 抽屉**
+          ### 核心旗舰特性
+          - 🎮 **HEVC (H.265) 16Mbps 原画 60fps 极速游戏串流**：显卡硬件 \`hevc_nvenc\` / \`hevc_amf\` 零拷贝编码 + BT.709 影院色彩 + 高通/联发科硬解直出 \`SurfaceView\`；自研 **UDP 5002 交错前向纠错 (FEC)** + 内核实时 GPU 调度防打怪掉帧，闲置 6 秒自动 **0W 休眠**
+          - 🔊 **电脑原声 48kHz 立体声低延迟串流**：Windows 原生 WASAPI Loopback 捕获 + 4:1 自愈 IMA-ADPCM 复用 UDP 5002 通道，手机端独立音画开关，静音/闲置 0% 额外负载
+          - ⚔️ **原神 5.x + 崩坏：星穹铁道 3.x 深度原生适配**：
+            - **前台游戏自动识别切换配置**（切进原神/崩铁秒换专属键位），支持无限套独立自定义键鼠预设
+            - **崩铁智能战斗隐藏**：进回合制战斗/菜单/模拟宇宙自动收起探索键，只留 \`R 拍/技 · 自动 V · 倍速 B · Esc\`
+            - **可折叠扩展键抽屉（\`扩展 ▾\`）**：高频核心键常驻屏幕，\`Z 小道具 / T 交互 / R 瞄准 / 地图 / 背包 / Alt / Esc\` 折叠收纳，视野零遮挡
+            - **摇杆满推自动疾跑 + 零占位组合键**：摇杆推满外圈自动按住 \`Shift\` 疾跑并亮起绿环（可在 \`✏️\` 编辑栏独立开关）；原神**长按 \`1/2/3/4\` 自动触发 \`Alt+1~4\` 切人秒放大招**，不占一像素屏幕！
+            - **零按钮智能手势**：自动感知电脑鼠标锁定状态——3D 世界单指丝滑转视角，进大地图自动变单指拖地图 + 双指缩放
+          - 🕹️ **蓝牙 / USB-C 实体拉伸手柄直连**：原生接管 Xbox / PS / 小鸡 / Backbone 等物理手柄，操控即自动隐藏虚拟触控键，一秒变身掌机（左下角随时一键恢复触控）
+          - 📡 **局域网 / 5G 远程自动切换画质 + 极速自愈重连**：局域网自动 \`超清/原画\` 60fps，切 5G/Tailscale 自动切换 \`省流 720p30\`；系统级网络变化秒重连
+          - 🤖 **Antigravity AI 控制中心**：原生 ChatGPT 级富文本对话排版、模型与推理强度滑块、会话内 Diff 抽屉、Antigrative 用量热力图/冰山图大屏、4×2 桌面额度小组件、可交互通知与 Android 16 实况胶囊、Windows 防休眠防锁屏挂机
           EOF
           )
 
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release edit "$TAG" -R "$REPO" --title "Antigravity Mobile ${TAG}（中文版）" --notes "$NOTES" --latest
+            gh release edit "$TAG" -R "$REPO" --title "Antigravity Mobile ${TAG}（旗舰版）" --notes "$NOTES" --latest
             gh release upload "$TAG" release-assets/* -R "$REPO" --clobber
           else
-            gh release create "$TAG" release-assets/* -R "$REPO" --title "Antigravity Mobile ${TAG}（中文版）" --notes "$NOTES" --latest
+            gh release create "$TAG" release-assets/* -R "$REPO" --title "Antigravity Mobile ${TAG}（旗舰版）" --notes "$NOTES" --latest
           fi

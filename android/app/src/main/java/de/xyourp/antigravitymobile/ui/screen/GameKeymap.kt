@@ -27,6 +27,10 @@ data class VirtualControlItem(
     val keepVisibleInUi: Boolean = false,
     /** If true, neatly tucked inside the collapsible top-left Extra-Keys Drawer (zero screen clutter during combat!). */
     val inDrawer: Boolean = false,
+    /** Optional modifier keys for single-tap combo shortcuts (e.g. Alt+1..4 instant Burst, Alt+Tab). */
+    val ctrl: Boolean = false,
+    val alt: Boolean = false,
+    val shift: Boolean = false,
 )
 
 @Serializable
@@ -38,6 +42,8 @@ data class GameOverlayProfile(
     val cameraSensitivity: Float = 1.35f,
     /** Auto-hides exploration buttons whenever PC cursor is free (e.g. HSR turn-based combat / menus / Simulated Universe!). */
     val hideOnFreeCursor: Boolean = false,
+    /** Automatically holds Shift when the virtual WASD joystick is pushed past the outer ring (>88%). */
+    val autoSprint: Boolean = false,
     val items: List<VirtualControlItem> = genshinPreset().items,
 )
 
@@ -73,7 +79,8 @@ data class GameProfileLibrary(
     /** Ensures all curated built-in profiles exist and performs one-time non-destructive key upgrades. */
     fun normalized(): GameProfileLibrary {
         val needsV2Upgrade = schemaVersion < 2
-        val needsV3Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
+        val needsV3Upgrade = schemaVersion < 3
+        val needsV4Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
         val byId = LinkedHashMap<String, GameOverlayProfile>()
         for (p in profiles) {
             if (p.items.isEmpty()) continue
@@ -129,6 +136,10 @@ data class GameProfileLibrary(
                     })
                 }
             }
+            // One-time v3.0 upgrade: enable effortless outer-ring auto-sprint on Star Rail by default
+            if (needsV4Upgrade && cur.id == "hsr" && !cur.autoSprint) {
+                cur = cur.copy(autoSprint = true)
+            }
             byId[cur.id] = cur
         }
         for (builtin in defaultGameProfiles()) {
@@ -144,7 +155,7 @@ data class GameProfileLibrary(
     }
 }
 
-private const val CURRENT_KEYMAP_SCHEMA = 3
+private const val CURRENT_KEYMAP_SCHEMA = 4
 
 fun defaultGameProfiles(): List<GameOverlayProfile> = listOf(
     genshinPreset(),
@@ -234,6 +245,7 @@ fun starRailPreset(): GameOverlayProfile = GameOverlayProfile(
     opacity = 0.66f,
     cameraSensitivity = 1.15f,
     hideOnFreeCursor = true,
+    autoSprint = true,
     items = listOf(
         // Left-bottom map exploration joystick + sprint (auto-hidden during turn-based combat & menus!)
         VirtualControlItem("hsr_wasd", "WASD", kind = "joystick", key = "wasd", x = 0.13f, y = 0.72f, sizeDp = 130f, accentHex = "#38BDF8"),
@@ -337,4 +349,9 @@ val BINDABLE_KEYS: List<Pair<String, String>> = listOf(
     "key:F1" to "F1 (冒险之证)",
     "key:F3" to "F3 (祈愿/跃迁)",
     "key:F5" to "F5 (活动)",
+    "combo:alt:1" to "Alt+1 (原神1号秒放大招)",
+    "combo:alt:2" to "Alt+2 (原神2号秒放大招)",
+    "combo:alt:3" to "Alt+3 (原神3号秒放大招)",
+    "combo:alt:4" to "Alt+4 (原神4号秒放大招)",
+    "combo:alt:Tab" to "Alt+Tab (切换窗口)",
 )
