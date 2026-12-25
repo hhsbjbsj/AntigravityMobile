@@ -175,17 +175,47 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
-    private fun build(): ConnectionSettings = ConnectionSettings(
-        host = _state.value.host.trim(),
-        restPort = _state.value.restPort.toIntOrNull() ?: 5000,
-        wsPort = _state.value.wsPort.toIntOrNull() ?: 5000,
-    )
+    private fun build(): ConnectionSettings {
+        var raw = _state.value.host.trim()
+            .replace('。', '.')
+            .replace('：', ':')
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .removePrefix("ws://")
+            .removePrefix("wss://")
+            .substringBefore('/')
+            .trim()
+        var restP = _state.value.restPort.toIntOrNull() ?: 5000
+        var wsP = _state.value.wsPort.toIntOrNull() ?: 5000
+        // If user pasted "100.112.157.113:5000" into the IP field, split host & port cleanly!
+        val colonIdx = raw.lastIndexOf(':')
+        if (colonIdx > 0 && !raw.contains(']')) {
+            val maybePort = raw.substring(colonIdx + 1).toIntOrNull()
+            if (maybePort != null && maybePort in 1..65535) {
+                raw = raw.substring(0, colonIdx).trim()
+                restP = maybePort
+                wsP = maybePort
+            }
+        }
+        return ConnectionSettings(
+            host = raw,
+            restPort = restP,
+            wsPort = wsP,
+        )
+    }
 
     fun testConnection() {
         val target = build()
         if (target.host.isBlank()) {
             _state.value = _state.value.copy(test = TestResult.Failure("请先输入电脑 IP 地址。"))
             return
+        }
+        if (target.host != _state.value.host) {
+            _state.value = _state.value.copy(
+                host = target.host,
+                restPort = target.restPort.toString(),
+                wsPort = target.wsPort.toString(),
+            )
         }
         _state.value = _state.value.copy(test = TestResult.Testing)
         viewModelScope.launch {
@@ -200,8 +230,14 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                     }
                 }
                 .onFailure {
+                    val isTs = target.host.startsWith("100.")
+                    val extraHint = if (isTs) {
+                        "\n提示：请确认手机与电脑 Tailscale 均已登录在线；电脑端需重启一次最新脚本以自动放行 5000 端口私有网络防火墙；若电脑开了代理软件请将 100.64.0.0/10 设为直连。"
+                    } else {
+                        ""
+                    }
                     _state.value = _state.value.copy(
-                        test = TestResult.Failure("无法连接到 ${target.restBaseUrl}：${it.message ?: "无响应"}"),
+                        test = TestResult.Failure("无法连接到 ${target.restBaseUrl}：${it.message ?: "无响应"}$extraHint"),
                     )
                 }
         }
@@ -367,7 +403,8 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 candidates.map { ip ->
                     async {
                         val target = ConnectionSettings(host = ip, restPort = parsed.port, wsPort = parsed.port)
-                        val ok = runCatching { repo.api.pingFast(target).status == "ok" }.getOrDefault(false)
+                        val tSec = if (ip.startsWith("100.")) 7L else 3L
+                        val ok = runCatching { repo.api.pingFast(target, timeoutSec = tSec).status == "ok" }.getOrDefault(false)
                         if (ok) target else null
                     }
                 }.awaitAll().filterNotNull()

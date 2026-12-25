@@ -39,10 +39,11 @@ data class VideoPacket(val keyframe: Boolean, val data: ByteArray, val isHevc: B
 class LiveSocket(private val scope: CoroutineScope) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
+        .proxy(java.net.Proxy.NO_PROXY) // Direct route for LAN & Tailscale (never hijack via local HTTP proxy!)
+        .connectTimeout(12, TimeUnit.SECONDS) // Tolerates cold Tailscale DERP wake-up on 5G
         .readTimeout(0, TimeUnit.MILLISECONDS) // long-lived
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .pingInterval(8, TimeUnit.SECONDS) // fast detection of half-open Tailscale/Wi-Fi drops
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .pingInterval(12, TimeUnit.SECONDS) // fast dead-link detection without false drops on high-latency DERP
         .retryOnConnectionFailure(true)
         .build()
 

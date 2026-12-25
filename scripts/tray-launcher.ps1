@@ -149,9 +149,16 @@ function Start-BridgeServices {
 
     if ($script:IsAdmin) {
         try {
-            $ruleExists = netsh advfirewall firewall show rule name="AntigravityMobile UDP 5002" 2>$null
-            if ($LASTEXITCODE -ne 0) {
-                netsh advfirewall firewall add rule name="AntigravityMobile UDP 5002" dir=in action=allow protocol=UDP localport=5002 | Out-Null
+            $fwRules = @(
+                @{ Name = 'AntigravityMobile TCP 5000'; Proto = 'TCP'; Port = '5000' },
+                @{ Name = 'AntigravityMobile UDP 5001'; Proto = 'UDP'; Port = '5001' },
+                @{ Name = 'AntigravityMobile UDP 5002'; Proto = 'UDP'; Port = '5002' }
+            )
+            foreach ($r in $fwRules) {
+                $null = netsh advfirewall firewall show rule name="$($r.Name)" 2>$null
+                if ($LASTEXITCODE -ne 0) {
+                    netsh advfirewall firewall add rule name="$($r.Name)" dir=in action=allow protocol=$($r.Proto) localport=$($r.Port) profile=any | Out-Null
+                }
             }
         } catch {}
     }

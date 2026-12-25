@@ -24,7 +24,8 @@ import java.util.concurrent.TimeUnit
 class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
+        .proxy(java.net.Proxy.NO_PROXY) // Direct route for LAN & Tailscale (never hijack via local HTTP proxy!)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
@@ -39,6 +40,7 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     /** Separate client for file transfers — no overall call timeout so large
      *  files / zips aren't aborted mid-download. */
     private val downloadClient = OkHttpClient.Builder()
+        .proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(0, TimeUnit.MILLISECONDS)
@@ -96,22 +98,33 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
 
     /** One-off connectivity check against an explicit [target] (used by "Test Connection"). */
     suspend fun ping(target: ConnectionSettings): StatusResponse = withContext(Dispatchers.IO) {
+        val probeClient = client.newBuilder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .build()
         val req = Request.Builder().url(target.restUrl("/api/status")).get().build()
-        client.newCall(req).execute().use { resp ->
-            json.decodeFromString(resp.body?.string().orEmpty())
+        probeClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            json.decodeFromString(body)
         }
     }
 
     /** Fast reachability check used for QR probing & automatic LAN <-> Tailscale failover. */
     suspend fun pingFast(target: ConnectionSettings, timeoutSec: Long = 3): StatusResponse = withContext(Dispatchers.IO) {
         val fast = client.newBuilder()
+            .proxy(java.net.Proxy.NO_PROXY)
             .connectTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
-            .callTimeout(timeoutSec, TimeUnit.SECONDS)
+            .callTimeout(timeoutSec + 1, TimeUnit.SECONDS)
             .build()
         val req = Request.Builder().url(target.restUrl("/api/status")).get().build()
         fast.newCall(req).execute().use { resp ->
-            json.decodeFromString(resp.body?.string().orEmpty())
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            json.decodeFromString(body)
         }
     }
 

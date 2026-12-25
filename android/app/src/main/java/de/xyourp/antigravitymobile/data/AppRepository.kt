@@ -192,7 +192,8 @@ class AppRepository(private val settingsStore: SettingsStore) {
                         wsPort = cand.port,
                         deviceToken = cand.deviceToken.ifBlank { failed.deviceToken },
                     )
-                    runCatching { api.pingFast(probe, timeoutSec = 2) }.getOrNull()?.let { cand }
+                    val isTailscale = cand.host.startsWith("100.")
+                    runCatching { api.pingFast(probe, timeoutSec = if (isTailscale) 6 else 2) }.getOrNull()?.let { cand }
                 }
             }
             var found: SavedHost? = null
