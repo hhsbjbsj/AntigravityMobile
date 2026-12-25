@@ -264,6 +264,7 @@ data class ChangeSummary(val summary: String = "", val add: String? = null, val 
 data class StructuredMessage(
     val role: String = "agent",            // "user" | "agent"
     val text: String = "",                 // whitelisted HTML for agent prose
+    val images: List<String> = emptyList(), // relative or absolute URLs for uploaded images
     val working: Boolean = false,
     val worked: String = "",
     val focus: String = "",

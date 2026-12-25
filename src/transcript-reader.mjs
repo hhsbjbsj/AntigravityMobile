@@ -250,6 +250,55 @@ function cleanUserContent(raw) {
         .trim();
 }
 
+/**
+ * Extract uploaded image URLs from Antigravity's <ADDITIONAL_METADATA> block
+ * (e.g. "- C:/Users/.../brain/<convId>/.user_uploaded/media_xxx.jpg") so mobile
+ * renders every user-uploaded image natively inside chat bubbles!
+ */
+function extractUserImages(raw, fallbackConvId) {
+    if (!raw) return [];
+    const str = String(raw);
+    const urls = [];
+    const seen = new Set();
+    const imgExtRe = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+    const addUrl = (u) => {
+        if (u && !seen.has(u)) {
+            seen.add(u);
+            urls.push(u);
+        }
+    };
+
+    const metaMatch = str.match(/<ADDITIONAL_METADATA>([\s\S]*?)<\/ADDITIONAL_METADATA>/);
+    const searchPool = metaMatch ? metaMatch[1] : str;
+    for (const line of searchPool.split(/\r?\n/)) {
+        const m = line.match(/^\s*-\s+(.+?)\s*$/);
+        if (!m) continue;
+        const p = m[1].trim().replace(/^file:\/+/i, '');
+        if (!imgExtRe.test(p)) continue;
+        const norm = p.replace(/\\/g, '/');
+        const uploadedMatch = norm.match(/\/brain\/([^/]+)\/\.user_uploaded\/([^/]+)$/i);
+        if (uploadedMatch) {
+            const cid = uploadedMatch[1];
+            const fname = uploadedMatch[2];
+            addUrl(`/api/chat/media/${encodeURIComponent(cid)}/${encodeURIComponent(fname)}`);
+            continue;
+        }
+        const localUploadMatch = norm.match(/\/uploads\/([^/]+)$/i);
+        if (localUploadMatch) {
+            addUrl(`/uploads/${encodeURIComponent(localUploadMatch[1])}`);
+            continue;
+        }
+        if (fallbackConvId && norm.includes('.user_uploaded/')) {
+            const fname = basename(norm);
+            if (fname && imgExtRe.test(fname)) {
+                addUrl(`/api/chat/media/${encodeURIComponent(fallbackConvId)}/${encodeURIComponent(fname)}`);
+            }
+        }
+    }
+    return urls;
+}
+
 function summarizeToolCall(tc) {
     const name = tc?.name || '';
     const args = tc?.args || {};
@@ -417,9 +466,14 @@ export function readTranscriptById(conversationId) {
                 if (full?.content) content = full.content;
             }
             const userText = cleanUserContent(content);
-            if (userText) {
-                if (!firstUserText) firstUserText = userText;
-                messages.push({ role: 'user', text: userText.slice(0, 32000) });
+            const userImages = extractUserImages(content, conversationId);
+            if (userText || userImages.length > 0) {
+                if (!firstUserText) firstUserText = userText || '[图片]';
+                messages.push({
+                    role: 'user',
+                    text: userText.slice(0, 32000),
+                    ...(userImages.length > 0 ? { images: userImages } : {}),
+                });
             }
             continue;
         }

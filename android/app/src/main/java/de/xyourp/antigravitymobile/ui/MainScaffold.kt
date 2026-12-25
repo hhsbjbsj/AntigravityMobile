@@ -241,6 +241,10 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
                     currentModel = session.currentModel,
                     currentBaseModel = session.currentBaseModel,
                     currentEffort = session.currentEffort,
+                    resolveImageUrl = { path ->
+                        if (path.startsWith("http://") || path.startsWith("https://")) path
+                        else activeConn.restUrl(path)
+                    },
                     onOpenModelPicker = {
                         sessionVm.loadModels()
                         showModelSheet = true

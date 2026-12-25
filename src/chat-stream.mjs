@@ -167,7 +167,7 @@ function fuseDomWithTranscript(domModel) {
 
 function msgFingerprint(m) {
     const plain = (m?.text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-    return `${m?.role || ''}|${plain.slice(0, 140)}|${plain.length}|${(m?.worked || '').slice(0, 40)}`;
+    return `${m?.role || ''}|${plain.slice(0, 140)}|${plain.length}|${(m?.worked || '').slice(0, 40)}|img:${m?.images?.length || 0}`;
 }
 
 /**

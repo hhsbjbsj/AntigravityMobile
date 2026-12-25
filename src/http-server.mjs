@@ -26,6 +26,7 @@ import multer from 'multer';
 import QRCode from 'qrcode';
 import * as CDP from './cdp-client.mjs';
 import * as ChatStream from './chat-stream.mjs';
+import * as TranscriptReader from './transcript-reader.mjs';
 import * as QuotaService from './quota-service.mjs';
 import * as DashboardAnalytics from './dashboard-analytics.mjs';
 import * as Config from './config.mjs';
@@ -2240,6 +2241,40 @@ app.post('/api/upload', upload.single('image'), async (req, res) => {
 
 // Serve uploaded files
 app.use('/uploads', express.static(UPLOADS_DIR));
+
+// Serve user-uploaded chat images stored in Antigravity's brain/<convId>/.user_uploaded/
+app.get('/api/chat/media/:convId/:filename', (req, res) => {
+    try {
+        const convId = String(req.params.convId || '');
+        const filename = String(req.params.filename || '');
+        if (!convId || !filename || convId.includes('..') || convId.includes('/') || convId.includes('\\')) {
+            return res.status(400).end();
+        }
+        if (basename(filename) !== filename || !/\.(png|jpe?g|webp|gif|bmp)$/i.test(filename)) {
+            return res.status(400).end();
+        }
+        for (const brainDir of TranscriptReader.getBrainDirs()) {
+            const p1 = join(brainDir, convId, '.user_uploaded', filename);
+            if (existsSync(p1)) {
+                res.set('Cache-Control', 'public, max-age=86400');
+                return res.sendFile(resolve(p1));
+            }
+            const p2 = join(brainDir, convId, filename);
+            if (existsSync(p2)) {
+                res.set('Cache-Control', 'public, max-age=86400');
+                return res.sendFile(resolve(p2));
+            }
+        }
+        const fallback = join(UPLOADS_DIR, filename);
+        if (existsSync(fallback)) {
+            res.set('Cache-Control', 'public, max-age=86400');
+            return res.sendFile(resolve(fallback));
+        }
+        return res.status(404).end();
+    } catch {
+        return res.status(500).end();
+    }
+});
 
 // Serve Antigravity resources (for icons in chat)
 if (existsSync('/usr/share/antigravity')) {

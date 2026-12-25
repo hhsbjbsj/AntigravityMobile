@@ -1,6 +1,7 @@
 package de.xyourp.antigravitymobile.ui.chat
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -102,6 +104,7 @@ fun ChatScreen(
     currentModel: String? = null,
     currentBaseModel: String? = null,
     currentEffort: String? = null,
+    resolveImageUrl: (String) -> String = { it },
     onOpenModelPicker: () -> Unit = {},
     onOpenChanges: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
@@ -109,6 +112,7 @@ fun ChatScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var previewImageUrl by remember { mutableStateOf<String?>(null) }
     val effectiveModelLabel = remember(currentModel, state.chat.model) {
         (currentModel?.takeIf { it.isNotBlank() && it != "Unknown" } ?: state.chat.model)
             .replace(Regex("\\.\\s*Applies to.*$", RegexOption.IGNORE_CASE), "")
@@ -146,9 +150,17 @@ fun ChatScreen(
                         title = if (state.error != null) "对话暂不可用" else "暂无消息",
                         subtitle = state.error ?: "发送消息以开始与智能体对话。",
                     )
-                    else -> ChatBody(state, onAction = vm::clickAction, onOpenArtifact = vm::openArtifact,
+                    else -> ChatBody(
+                        state = state,
+                        resolveImageUrl = resolveImageUrl,
+                        onPreviewImage = { previewImageUrl = it },
+                        onAction = vm::clickAction,
+                        onOpenArtifact = vm::openArtifact,
                         onLoadFullHistory = vm::loadFullHistory,
-                        onAnswerOption = vm::answerOption, onAnswerOther = vm::answerOther, onAnswerSkip = vm::answerSkip)
+                        onAnswerOption = vm::answerOption,
+                        onAnswerOther = vm::answerOther,
+                        onAnswerSkip = vm::answerSkip,
+                    )
                 }
             }
 
@@ -169,6 +181,39 @@ fun ChatScreen(
 
         state.openArtifact?.let { art ->
             ArtifactViewer(art, onNav = vm::navArtifact, onClose = vm::closeArtifact)
+        }
+
+        previewImageUrl?.let { imgUrl ->
+            BackHandler { previewImageUrl = null }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable { previewImageUrl = null },
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = imgUrl,
+                    contentDescription = "图片预览",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                )
+                Surface(
+                    onClick = { previewImageUrl = null },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, contentDescription = "关闭图片", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
         }
     }
 
@@ -328,6 +373,8 @@ private fun ChatTopBar(
 @Composable
 private fun ChatBody(
     state: ChatState,
+    resolveImageUrl: (String) -> String,
+    onPreviewImage: (String) -> Unit,
     onAction: (String, String) -> Unit,
     onOpenArtifact: (Artifact) -> Unit,
     onLoadFullHistory: () -> Unit,
@@ -400,7 +447,7 @@ private fun ChatBody(
             item(key = "artifact-banner") { ArtifactBanner(art) { onOpenArtifact(art) } }
         }
         itemsIndexed(msgs, key = { idx, m -> "${state.chat.conversationId ?: "c"}_${idx}_${m.role}" }) { _, msg ->
-            if (msg.role == "user") UserBubble(msg.text)
+            if (msg.role == "user") UserBubble(msg.text, msg.images, resolveImageUrl, onPreviewImage)
             else AgentMessage(msg, hideCot = state.hideCot, onAction = onAction)
         }
         state.chat.prompt?.let { prompt ->
@@ -412,19 +459,73 @@ private fun ChatBody(
 }
 
 @Composable
-private fun UserBubble(text: String) {
+private fun UserBubble(
+    text: String,
+    images: List<String>,
+    resolveImageUrl: (String) -> String,
+    onPreviewImage: (String) -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.widthIn(max = 310.dp),
         ) {
-            Text(
-                text,
-                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 21.5.sp),
-            )
+            if (images.isNotEmpty()) {
+                val resolved = images.map(resolveImageUrl)
+                if (resolved.size == 1) {
+                    val url = resolved[0]
+                    Surface(
+                        onClick = { onPreviewImage(url) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = "已发送图片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .widthIn(min = 120.dp, max = 230.dp)
+                                .heightIn(min = 90.dp, max = 230.dp),
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        resolved.forEach { url ->
+                            Surface(
+                                onClick = { onPreviewImage(url) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                AsyncImage(
+                                    model = url,
+                                    contentDescription = "已发送图片",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(120.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (text.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
+                ) {
+                    Text(
+                        text,
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 21.5.sp),
+                    )
+                }
+            }
         }
     }
 }
