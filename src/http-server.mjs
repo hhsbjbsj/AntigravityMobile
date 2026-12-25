@@ -1805,6 +1805,46 @@ app.post('/api/cdp/inject', async (req, res) => {
     }
 });
 
+// Send one or more images (+ optional caption text) directly into Antigravity's chat composer
+app.post('/api/chat/send-images', uploadAny.array('images', 8), async (req, res) => {
+    try {
+        const files = req.files || [];
+        const text = String(req.body?.text || '');
+        if (files.length === 0) {
+            return res.status(400).json({ success: false, error: '请选择至少一张图片' });
+        }
+
+        const saved = [];
+        for (const f of files) {
+            const rawExt = extname(f.originalname || '').toLowerCase();
+            const safeExt = /^\.(png|jpe?g|webp|gif|bmp)$/.test(rawExt) ? rawExt : '.jpg';
+            const filename = `chat-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
+            const filePath = join(UPLOADS_DIR, filename);
+            writeFileSync(filePath, f.buffer);
+            saved.push({
+                filename,
+                filePath,
+                mime: f.mimetype || (safeExt === '.png' ? 'image/png' : 'image/jpeg'),
+                base64: f.buffer.toString('base64'),
+            });
+        }
+
+        const result = await CDP.injectImagesAndSubmit(saved, text);
+
+        messages.push({
+            type: 'mobile_command',
+            content: text ? `[图片×${saved.length}] ${text}` : `[图片×${saved.length}]`,
+            timestamp: new Date().toISOString(),
+        });
+        saveMessages();
+        broadcast('mobile_command', { text, images: saved.length, submitted: true });
+
+        res.json(result);
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
 // Focus input area
 app.post('/api/cdp/focus', async (req, res) => {
     try {

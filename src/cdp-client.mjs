@@ -8,6 +8,7 @@
  */
 
 import { readFileSync, existsSync, readdirSync } from 'fs';
+import { execFile } from 'child_process';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { EventEmitter } from 'events';
@@ -622,6 +623,284 @@ export async function injectAndSubmit(text) {
         });
 
         return { success: true, submitted: text };
+    } finally {
+        client.close();
+    }
+}
+
+/**
+ * Copy an image file onto the Windows system clipboard (STA thread) so real Ctrl+V
+ * works in Electron / Antigravity even if synthetic DOM paste events are ignored.
+ */
+function setWindowsClipboardImage(filePath) {
+    return new Promise((resolveDone) => {
+        if (process.platform !== 'win32') return resolveDone(false);
+        const ps = [
+            'Add-Type -AssemblyName System.Windows.Forms;',
+            'Add-Type -AssemblyName System.Drawing;',
+            '$img = [System.Drawing.Image]::FromFile($env:AGM_IMG_PATH);',
+            '[System.Windows.Forms.Clipboard]::SetImage($img);',
+            '$img.Dispose();',
+        ].join(' ');
+        execFile(
+            'powershell.exe',
+            ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-Command', ps],
+            { env: { ...process.env, AGM_IMG_PATH: filePath }, timeout: 8000, windowsHide: true },
+            (err) => resolveDone(!err)
+        );
+    });
+}
+
+/**
+ * Inject one or more images (plus optional text) directly into the Antigravity composer
+ * and submit. Uses a 3-layer native pipeline with automatic attachment verification:
+ *   1. Synthetic DOM `ClipboardEvent('paste')` with real `DataTransfer` + `File`s (background-safe)
+ *   2. Native CDP `DOM.setFileInputFiles` (if `<input type="file">` exists) / `DragEvent('drop')`
+ *   3. Native Windows Clipboard `SetImage` + CDP `Ctrl+V` (`commands: ['paste']`)
+ *   4. Safety net: if none of the visual paste layers attached, prepends saved paths so AI can read them!
+ */
+export async function injectImagesAndSubmit(images, text = '') {
+    const target = await findEditorTarget();
+    if (!target) throw new Error('No editor target found');
+
+    const client = await connectToTarget(target);
+
+    const focusAndCountJs = `
+        (function() {
+            const box = document.getElementById('antigravity.agentSidePanelInputBox');
+            const root = box
+                || document.querySelector('[data-testid="conversation-view"] form')
+                || document.querySelector('[data-testid="conversation-view"]')
+                || document.body;
+            const input = (box && (box.querySelector('[contenteditable="true"], textarea') || box))
+                || document.querySelector('[data-testid="conversation-view"] [contenteditable="true"]')
+                || document.querySelector('[data-testid="conversation-view"] textarea')
+                || document.querySelector('div[contenteditable="true"]')
+                || document.querySelector('textarea.inputarea')
+                || document.querySelector('textarea');
+            if (input) {
+                input.focus();
+                input.click();
+            }
+            const scope = (input && (input.closest('form') || input.closest('[id*="InputBox"]') || input.parentElement?.parentElement?.parentElement)) || root;
+            const imgs = scope ? scope.querySelectorAll('img[src^="blob:"], img[src^="data:"], [data-testid*="image"], [data-testid*="attachment"], [class*="attachment"] img, [class*="preview"] img').length : 0;
+            return { found: !!input, count: imgs };
+        })()
+    `;
+
+    const countAttachments = async () => {
+        const res = await client.send('Runtime.evaluate', {
+            expression: focusAndCountJs,
+            returnByValue: true,
+        }).catch(() => null);
+        return res?.result?.value?.count ?? 0;
+    };
+
+    try {
+        const beforeCount = await countAttachments();
+        await new Promise(r => setTimeout(r, 80));
+
+        let attached = false;
+        let method = 'none';
+
+        // ── Layer 1: Synthetic ClipboardEvent('paste') with real DataTransfer File(s) ──
+        const payloadJson = JSON.stringify(
+            images.map(i => ({ name: i.filename, mime: i.mime || 'image/jpeg', b64: i.base64 }))
+        );
+        await client.send('Runtime.evaluate', {
+            expression: `
+                (function(items) {
+                    const box = document.getElementById('antigravity.agentSidePanelInputBox');
+                    const input = (box && (box.querySelector('[contenteditable="true"], textarea') || box))
+                        || document.querySelector('[data-testid="conversation-view"] [contenteditable="true"]')
+                        || document.querySelector('[data-testid="conversation-view"] textarea')
+                        || document.querySelector('div[contenteditable="true"]')
+                        || document.querySelector('textarea');
+                    if (!input) return false;
+                    input.focus();
+                    const dt = new DataTransfer();
+                    for (const it of items) {
+                        const bin = atob(it.b64);
+                        const arr = new Uint8Array(bin.length);
+                        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                        dt.items.add(new File([arr], it.name, { type: it.mime }));
+                    }
+                    const ev = new ClipboardEvent('paste', {
+                        bubbles: true,
+                        cancelable: true,
+                        clipboardData: dt,
+                    });
+                    input.dispatchEvent(ev);
+                    return true;
+                })(${payloadJson})
+            `,
+            returnByValue: true,
+        }).catch(() => {});
+
+        await new Promise(r => setTimeout(r, 280));
+        if ((await countAttachments()) > beforeCount) {
+            attached = true;
+            method = 'dom_paste';
+        }
+
+        // ── Layer 2a: Native CDP DOM.setFileInputFiles if a file input exists in composer ──
+        if (!attached) {
+            try {
+                await client.send('DOM.enable').catch(() => {});
+                const doc = await client.send('DOM.getDocument', { depth: 1 });
+                const rootId = doc?.root?.nodeId;
+                if (rootId) {
+                    const q = await client.send('DOM.querySelector', {
+                        nodeId: rootId,
+                        selector: 'input[type="file"]',
+                    }).catch(() => null);
+                    if (q?.nodeId) {
+                        await client.send('DOM.setFileInputFiles', {
+                            nodeId: q.nodeId,
+                            files: images.map(i => i.filePath),
+                        });
+                        await new Promise(r => setTimeout(r, 320));
+                        if ((await countAttachments()) > beforeCount) {
+                            attached = true;
+                            method = 'file_input';
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        // ── Layer 2b: Synthetic DragEvent('drop') on composer ──
+        if (!attached) {
+            await client.send('Runtime.evaluate', {
+                expression: `
+                    (function(items) {
+                        const box = document.getElementById('antigravity.agentSidePanelInputBox');
+                        const target = (box && (box.querySelector('[contenteditable="true"], textarea') || box))
+                            || document.querySelector('[data-testid="conversation-view"] [contenteditable="true"]')
+                            || document.querySelector('[data-testid="conversation-view"]')
+                            || document.querySelector('div[contenteditable="true"]');
+                        if (!target) return false;
+                        const dt = new DataTransfer();
+                        for (const it of items) {
+                            const bin = atob(it.b64);
+                            const arr = new Uint8Array(bin.length);
+                            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                            dt.items.add(new File([arr], it.name, { type: it.mime }));
+                        }
+                        for (const type of ['dragenter', 'dragover', 'drop']) {
+                            target.dispatchEvent(new DragEvent(type, {
+                                bubbles: true,
+                                cancelable: true,
+                                dataTransfer: dt,
+                            }));
+                        }
+                        return true;
+                    })(${payloadJson})
+                `,
+                returnByValue: true,
+            }).catch(() => {});
+
+            await new Promise(r => setTimeout(r, 300));
+            if ((await countAttachments()) > beforeCount) {
+                attached = true;
+                method = 'dom_drop';
+            }
+        }
+
+        // ── Layer 3: Windows native Clipboard SetImage + real CDP Ctrl+V ──
+        if (!attached && process.platform === 'win32') {
+            for (const img of images) {
+                const okClip = await setWindowsClipboardImage(img.filePath);
+                if (!okClip) continue;
+                await countAttachments(); // re-focus composer
+                await new Promise(r => setTimeout(r, 70));
+                await client.send('Input.dispatchKeyEvent', {
+                    type: 'rawKeyDown',
+                    modifiers: 2, // Ctrl
+                    key: 'v',
+                    code: 'KeyV',
+                    windowsVirtualKeyCode: 86,
+                    nativeVirtualKeyCode: 86,
+                    commands: ['paste'],
+                });
+                await client.send('Input.dispatchKeyEvent', {
+                    type: 'keyUp',
+                    modifiers: 2,
+                    key: 'v',
+                    code: 'KeyV',
+                    windowsVirtualKeyCode: 86,
+                    nativeVirtualKeyCode: 86,
+                });
+                await new Promise(r => setTimeout(r, 320));
+            }
+            if ((await countAttachments()) > beforeCount) {
+                attached = true;
+                method = 'win_clipboard_paste';
+            }
+        }
+
+        // Compose final text (with path safety net ONLY if visual paste wasn't detected)
+        const trimmed = String(text || '').trim();
+        let finalText = trimmed;
+        if (!attached) {
+            const pathHint = images.map(i => i.filePath).join('\n');
+            finalText = trimmed
+                ? `${trimmed}\n\n[手机上传的图片路径，请使用 read_file 查看]\n${pathHint}`
+                : `[手机上传的图片，请使用 read_file 查看]\n${pathHint}`;
+            method = 'path_fallback';
+        }
+
+        // Re-focus composer & insert text if any
+        await countAttachments();
+        await new Promise(r => setTimeout(r, 60));
+        if (finalText) {
+            await client.send('Input.insertText', { text: finalText });
+            await new Promise(r => setTimeout(r, 90));
+        }
+
+        // Press Enter to submit
+        await client.send('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+        });
+        await client.send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+        });
+
+        // If attachment chips are still sitting in composer after Enter (e.g. image-only send
+        // where Enter didn't trigger submit), click the composer Send button directly!
+        await new Promise(r => setTimeout(r, 220));
+        const stillHasAttachments = attached && (await countAttachments()) > beforeCount;
+        if (stillHasAttachments) {
+            await client.send('Runtime.evaluate', {
+                expression: `
+                    (function() {
+                        const box = document.getElementById('antigravity.agentSidePanelInputBox')
+                            || document.querySelector('[data-testid="conversation-view"]');
+                        if (!box) return false;
+                        const btn = box.querySelector('button[type="submit"], button[aria-label*="Send"], button[aria-label*="发送"], button[title*="Send"], button[data-testid*="send"]');
+                        if (btn && !btn.disabled) { btn.click(); return true; }
+                        return false;
+                    })()
+                `,
+                returnByValue: true,
+            }).catch(() => {});
+        }
+
+        return {
+            success: true,
+            attached,
+            method,
+            count: images.length,
+            paths: images.map(i => i.filePath),
+        };
     } finally {
         client.close();
     }

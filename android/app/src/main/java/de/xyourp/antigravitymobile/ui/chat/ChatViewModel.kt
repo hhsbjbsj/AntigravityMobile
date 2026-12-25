@@ -1,17 +1,28 @@
 package de.xyourp.antigravitymobile.ui.chat
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.xyourp.antigravitymobile.data.AppRepository
 import de.xyourp.antigravitymobile.net.Artifact
 import de.xyourp.antigravitymobile.net.Conversation
 import de.xyourp.antigravitymobile.net.StructuredChat
+import de.xyourp.antigravitymobile.net.UploadPart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 data class ChatState(
     val chat: StructuredChat = StructuredChat(),
@@ -37,6 +48,9 @@ class ChatViewModel(private val repo: AppRepository) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     @Volatile private var refreshing = false
 
@@ -129,6 +143,82 @@ class ChatViewModel(private val repo: AppRepository) : ViewModel() {
             _state.value = _state.value.copy(sending = false)
             kotlinx.coroutines.delay(400)
             load(initial = false)
+        }
+    }
+
+    /** Send 1..4 images (+ optional text) directly into Antigravity's chat composer. */
+    fun sendWithImages(context: Context, text: String, uris: List<Uri>) {
+        if (uris.isEmpty()) {
+            send(text)
+            return
+        }
+        val appCtx = context.applicationContext
+        _state.value = _state.value.copy(sending = true)
+        viewModelScope.launch {
+            val result = runCatching {
+                val parts = withContext(Dispatchers.IO) {
+                    uris.mapIndexedNotNull { idx, uri ->
+                        encodeImageForChat(appCtx, uri, idx)
+                    }
+                }
+                if (parts.isEmpty()) error("无法读取所选图片")
+                repo.api.sendChatImages(parts, text.trim())
+            }
+            _state.value = _state.value.copy(sending = false)
+            result.onSuccess { res ->
+                if (!res.success) {
+                    _messages.tryEmit(res.error ?: "图片发送失败，请确认电脑端已更新")
+                }
+            }.onFailure { err ->
+                val detail = err.message.orEmpty()
+                val hint = if (detail.contains("404")) "请先重启电脑端脚本以启用发图接口" else detail.ifBlank { "网络异常" }
+                _messages.tryEmit("图片发送失败：$hint")
+            }
+            kotlinx.coroutines.delay(500)
+            load(initial = false)
+        }
+    }
+
+    private fun encodeImageForChat(context: Context, uri: Uri, index: Int): UploadPart? {
+        return try {
+            val resolver = context.contentResolver
+            // 1. Read image bounds without allocating pixels
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = 2048
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                ?: return null
+
+            val w = decoded.width
+            val h = decoded.height
+            val longest = maxOf(w, h)
+            val finalBmp = if (longest > maxDim && longest > 0) {
+                val ratio = maxDim.toFloat() / longest.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (w * ratio).toInt().coerceAtLeast(1),
+                    (h * ratio).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                decoded
+            }
+            val out = ByteArrayOutputStream()
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            if (finalBmp !== decoded) finalBmp.recycle()
+            decoded.recycle()
+            UploadPart(
+                name = "mobile_img_${System.currentTimeMillis()}_$index.jpg",
+                mime = "image/jpeg",
+                bytes = out.toByteArray(),
+            )
+        } catch (e: Throwable) {
+            null
         }
     }
 

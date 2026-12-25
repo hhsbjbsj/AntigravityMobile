@@ -285,6 +285,24 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
         }
     }
 
+    /** Upload 1..8 images (+ optional caption text) and inject directly into Antigravity's chat composer. */
+    suspend fun sendChatImages(images: List<UploadPart>, text: String = ""): ActionResult = withContext(Dispatchers.IO) {
+        val mp = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+        if (text.isNotBlank()) mp.addFormDataPart("text", text)
+        images.forEach { img ->
+            mp.addFormDataPart(
+                "images", img.name,
+                img.bytes.toRequestBody((img.mime ?: "image/jpeg").toMediaType()),
+            )
+        }
+        val req = authedBuilder("/api/chat/send-images").post(mp.build()).build()
+        downloadClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful && body.isBlank()) throw IOException("HTTP ${resp.code}")
+            json.decodeFromString(body)
+        }
+    }
+
     suspend fun getClipboard(): ClipboardResponse =
         json.decodeFromString(getRaw("/api/clipboard"))
 

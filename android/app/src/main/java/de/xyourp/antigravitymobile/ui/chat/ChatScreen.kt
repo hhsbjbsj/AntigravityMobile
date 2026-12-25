@@ -1,8 +1,13 @@
 package de.xyourp.antigravitymobile.ui.chat
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
@@ -62,12 +68,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import de.xyourp.antigravitymobile.net.ActionButton
 import de.xyourp.antigravitymobile.net.Artifact
 import de.xyourp.antigravitymobile.net.AskPrompt
@@ -98,6 +108,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val effectiveModelLabel = remember(currentModel, state.chat.model) {
         (currentModel?.takeIf { it.isNotBlank() && it != "Unknown" } ?: state.chat.model)
             .replace(Regex("\\.\\s*Applies to.*$", RegexOption.IGNORE_CASE), "")
@@ -150,7 +161,9 @@ fun ChatScreen(
                 modelLabel = currentBaseModel?.takeIf { it.isNotBlank() } ?: effectiveModelLabel,
                 effortLabel = currentEffort,
                 onOpenModelPicker = onOpenModelPicker,
-                onSend = vm::send,
+                onSend = { text, images ->
+                    if (images.isEmpty()) vm.send(text) else vm.sendWithImages(context, text, images)
+                },
             )
         }
 
@@ -836,9 +849,17 @@ private fun ChatInputBar(
     modelLabel: String,
     effortLabel: String?,
     onOpenModelPicker: () -> Unit,
-    onSend: (String) -> Unit,
+    onSend: (String, List<Uri>) -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
+    var pendingImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(4),
+    ) { picked ->
+        if (picked.isNotEmpty()) {
+            pendingImages = (pendingImages + picked).distinct().take(4)
+        }
+    }
     val effColor = effortAccentColor(effortLabel)
     val effShort = effortShortZh(effortLabel)
     val effDots = effortLevelIndex(effortLabel)
@@ -912,21 +933,97 @@ private fun ChatInputBar(
                 }
             }
 
+            if (pendingImages.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    pendingImages.forEach { uri ->
+                        Box(Modifier.size(64.dp)) {
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = "待发送图片",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            Surface(
+                                onClick = { pendingImages = pendingImages.filterNot { it == uri } },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(3.dp)
+                                    .size(20.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "移除图片",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    enabled = !sending && pendingImages.size < 4,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.AddPhotoAlternate,
+                        contentDescription = "发送图片",
+                        tint = if (pendingImages.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("发送消息给智能体…") },
+                    placeholder = {
+                        Text(if (pendingImages.isNotEmpty()) "添加图片说明（可留空直接发图）…" else "发送消息给智能体…")
+                    },
                     shape = RoundedCornerShape(20.dp),
                     maxLines = 5,
                 )
-                Spacer(Modifier.width(8.dp))
-                val canSend = text.isNotBlank() && !sending
-                IconButton(onClick = { if (canSend) { onSend(text); text = "" } }, enabled = canSend) {
+                Spacer(Modifier.width(6.dp))
+                val canSend = (text.isNotBlank() || pendingImages.isNotEmpty()) && !sending
+                IconButton(
+                    onClick = {
+                        if (canSend) {
+                            val imgs = pendingImages
+                            val msg = text
+                            text = ""
+                            pendingImages = emptyList()
+                            onSend(msg, imgs)
+                        }
+                    },
+                    enabled = canSend,
+                ) {
                     if (sending) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                     } else {

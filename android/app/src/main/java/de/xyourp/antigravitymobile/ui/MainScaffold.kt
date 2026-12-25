@@ -156,6 +156,9 @@ fun MainScaffold(repo: AppRepository, onOpenSettings: () -> Unit) {
     LaunchedEffect(Unit) {
         sessionVm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
+    LaunchedEffect(Unit) {
+        chatVm.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
     val filesContext = LocalContext.current
 
     // Deep links (e.g. tapping a notification) request a tab switch.
