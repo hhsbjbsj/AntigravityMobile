@@ -80,7 +80,8 @@ data class GameProfileLibrary(
     fun normalized(): GameProfileLibrary {
         val needsV2Upgrade = schemaVersion < 2
         val needsV3Upgrade = schemaVersion < 3
-        val needsV4Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
+        val needsV4Upgrade = schemaVersion < 4
+        val needsV5Upgrade = schemaVersion < CURRENT_KEYMAP_SCHEMA
         val byId = LinkedHashMap<String, GameOverlayProfile>()
         for (p in profiles) {
             if (p.items.isEmpty()) continue
@@ -140,6 +141,10 @@ data class GameProfileLibrary(
             if (needsV4Upgrade && cur.id == "hsr" && !cur.autoSprint) {
                 cur = cur.copy(autoSprint = true)
             }
+            // One-time v3.0.1 upgrade: also enable outer-ring auto-sprint on Genshin by default
+            if (needsV5Upgrade && cur.id == "genshin" && !cur.autoSprint) {
+                cur = cur.copy(autoSprint = true)
+            }
             byId[cur.id] = cur
         }
         for (builtin in defaultGameProfiles()) {
@@ -155,7 +160,7 @@ data class GameProfileLibrary(
     }
 }
 
-private const val CURRENT_KEYMAP_SCHEMA = 4
+private const val CURRENT_KEYMAP_SCHEMA = 5
 
 fun defaultGameProfiles(): List<GameOverlayProfile> = listOf(
     genshinPreset(),
@@ -198,6 +203,7 @@ fun genshinPreset(): GameOverlayProfile = GameOverlayProfile(
     icon = "⚔️",
     opacity = 0.72f,
     cameraSensitivity = 1.35f,
+    autoSprint = true,
     items = listOf(
         // Left-bottom 360° WASD virtual joystick
         VirtualControlItem("joy_wasd", "WASD", kind = "joystick", key = "wasd", x = 0.14f, y = 0.72f, sizeDp = 136f, accentHex = "#38BDF8"),

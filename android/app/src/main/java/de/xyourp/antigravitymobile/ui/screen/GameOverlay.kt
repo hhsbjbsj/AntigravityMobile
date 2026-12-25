@@ -141,6 +141,8 @@ fun GameOverlay(
     val heldKeys = remember { linkedSetOf<RemoteKeySpec>() }
     val heldMouseButtons = remember { linkedSetOf<String>() }
     val longPressJobs = remember { HashMap<String, Job>() }
+    val comboJobs = remember { HashMap<String, Job>() }
+    val comboFiredIds = remember { HashSet<String>() }
     val activeItemSpecs = remember { HashMap<String, RemoteKeySpec>() }
 
     fun setRemoteSpec(spec: RemoteKeySpec, down: Boolean) {
@@ -162,7 +164,38 @@ fun GameOverlay(
         }
     }
 
-    /** Zero-space Genshin Alt+1~4 burst: quick tap sends 1..4; holding >=220ms fires Alt+1..4 instant Burst! */
+    /**
+     * Fires a real-human timed modifier chord (e.g. Genshin Alt+1~4 quick-swap Burst):
+     *   1. Modifier DOWN (45ms lead so Unity/Genshin latches Alt across 2-3 game frames!)
+     *   2. Target key DOWN (held 70ms = ~4 frames so game never drops the chord)
+     *   3. Target key UP -> 25ms -> Modifier UP (immediately hides Genshin's Alt cursor!)
+     */
+    fun fireTimedCombo(
+        itemId: String,
+        key: String,
+        ctrl: Boolean = false,
+        alt: Boolean = false,
+        shift: Boolean = false,
+    ) {
+        comboJobs.remove(itemId)?.cancel()
+        comboFiredIds.add(itemId)
+        comboJobs[itemId] = coroutineScope.launch {
+            if (ctrl) setRemoteKey("Ctrl", true)
+            if (alt) setRemoteKey("Alt", true)
+            if (shift) setRemoteKey("Shift", true)
+            delay(45L)
+            setRemoteKey(key, true)
+            delay(70L)
+            setRemoteKey(key, false)
+            delay(25L)
+            if (shift) setRemoteKey("Shift", false)
+            if (alt) setRemoteKey("Alt", false)
+            if (ctrl) setRemoteKey("Ctrl", false)
+            comboJobs.remove(itemId)
+        }
+    }
+
+    /** Zero-space Genshin Alt+1~4 burst: quick tap sends 1..4; holding >=220ms fires timed Alt+1..4 Burst! */
     fun isGenshinQuickBurstSlot(item: VirtualControlItem): Boolean {
         return latestProfile.id == "genshin" &&
             item.kind == "key" &&
@@ -173,6 +206,7 @@ fun GameOverlay(
     fun pressControlItem(item: VirtualControlItem) {
         pressedIds[item.id] = true
         pressedAtMs[item.id] = android.os.SystemClock.uptimeMillis()
+        comboFiredIds.remove(item.id)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (isGenshinQuickBurstSlot(item)) {
             longPressJobs.remove(item.id)?.cancel()
@@ -181,19 +215,21 @@ fun GameOverlay(
             longPressJobs[item.id] = coroutineScope.launch {
                 delay(220L)
                 if (pressedAtMs[item.id] != null) {
-                    val burstSpec = RemoteKeySpec(item.key, alt = true)
-                    activeItemSpecs[item.id] = burstSpec
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    setRemoteSpec(burstSpec, true)
+                    fireTimedCombo(item.id, item.key, alt = true)
                 }
             }
+            return
+        }
+        if (item.kind == "key" && (item.ctrl || item.alt || item.shift)) {
+            fireTimedCombo(item.id, item.key, item.ctrl, item.alt, item.shift)
             return
         }
         when (item.kind) {
             "mouse_left" -> setRemoteMouse("left", true)
             "mouse_right" -> setRemoteMouse("right", true)
             else -> {
-                val spec = RemoteKeySpec(item.key, item.ctrl, item.alt, item.shift)
+                val spec = RemoteKeySpec(item.key)
                 activeItemSpecs[item.id] = spec
                 setRemoteSpec(spec, true)
             }
@@ -217,7 +253,12 @@ fun GameOverlay(
             }
             return
         }
-        val activeSpec = activeItemSpecs.remove(item.id) ?: RemoteKeySpec(item.key, item.ctrl, item.alt, item.shift)
+        if (comboFiredIds.remove(item.id)) {
+            // Timed combo self-releases Alt + key cleanly in 140ms; just clear button visual state!
+            pressedIds.remove(item.id)
+            return
+        }
+        val activeSpec = activeItemSpecs.remove(item.id) ?: RemoteKeySpec(item.key)
         val elapsed = android.os.SystemClock.uptimeMillis() - downAt
         val remaining = (65L - elapsed).coerceAtLeast(0L)
         if (remaining == 0L) {
@@ -247,6 +288,9 @@ fun GameOverlay(
     fun releaseAllHeld() {
         longPressJobs.values.forEach { it.cancel() }
         longPressJobs.clear()
+        comboJobs.values.forEach { it.cancel() }
+        comboJobs.clear()
+        comboFiredIds.clear()
         activeItemSpecs.clear()
         heldKeys.toList().forEach { setRemoteSpec(it, false) }
         heldMouseButtons.toList().forEach { setRemoteMouse(it, false) }
@@ -335,7 +379,7 @@ fun GameOverlay(
                     Canvas(Modifier.fillMaxSize()) {
                         val r = size.minDimension / 2f
                         val knob = joyKnobState.value
-                        val sprintingGlow = profile.autoSprint && isPressed && hypot(knob.x, knob.y) >= 0.88f
+                        val sprintingGlow = profile.autoSprint && isPressed && hypot(knob.x, knob.y) >= 0.82f
                         val ringColor = when {
                             isSelected -> Color(0xFFFBBF24)
                             sprintingGlow -> Color(0xFF22C55E)
@@ -465,10 +509,10 @@ fun GameOverlay(
                             setRemoteKey("d", nx > dead)
                             val mag = hypot(nx, ny)
                             if (latestProfile.autoSprint) {
-                                if (mag >= 0.88f && !joyAutoSprinting) {
+                                if (mag >= 0.82f && !joyAutoSprinting) {
                                     joyAutoSprinting = true
                                     setRemoteKey("Shift", true)
-                                } else if (mag < 0.78f && joyAutoSprinting) {
+                                } else if (mag < 0.70f && joyAutoSprinting) {
                                     joyAutoSprinting = false
                                     setRemoteKey("Shift", false)
                                 }
