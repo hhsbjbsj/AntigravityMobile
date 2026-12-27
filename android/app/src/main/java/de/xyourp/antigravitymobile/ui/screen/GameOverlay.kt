@@ -145,6 +145,12 @@ fun GameOverlay(
     val comboJobs = remember { HashMap<String, Job>() }
     val comboFiredIds = remember { HashSet<String>() }
     val activeItemSpecs = remember { HashMap<String, RemoteKeySpec>() }
+    // Latched hold keys (e.g. Honkai Star Rail & Genshin Tab Quick Wheel):
+    // short-tap latches Tab held open so you can freely pick any wheel slice with 1 finger,
+    // and auto-releases right after you pick a slice (or tap Tab again)!
+    val latchedIds = remember { mutableStateMapOf<String, Boolean>() }
+    val latchedKeyById = remember { HashMap<String, String>() }
+    val latchClosingIds = remember { HashSet<String>() }
 
     fun setRemoteSpec(spec: RemoteKeySpec, down: Boolean) {
         if (spec.key.isBlank()) return
@@ -204,10 +210,42 @@ fun GameOverlay(
             item.key in setOf("1", "2", "3", "4")
     }
 
+    /** Wheel/radial menu hold keys (Tab in HSR & Genshin) support 1-tap latch-open + 2-finger hold! */
+    fun isLatchableHoldKey(item: VirtualControlItem): Boolean {
+        return item.kind == "key" &&
+            !item.ctrl && !item.alt && !item.shift &&
+            item.key.equals("Tab", ignoreCase = true)
+    }
+
+    fun releaseLatchedKeysAfterSelection() {
+        if (latchedIds.isEmpty()) return
+        val toRelease = latchedKeyById.entries.toList()
+        latchedIds.clear()
+        latchedKeyById.clear()
+        coroutineScope.launch {
+            delay(95L)
+            toRelease.forEach { (id, keyName) ->
+                pressedIds.remove(id)
+                setRemoteKey(keyName, false)
+            }
+        }
+    }
+
     fun pressControlItem(item: VirtualControlItem) {
+        if (isLatchableHoldKey(item) && latchedIds[item.id] == true) {
+            // Second tap on an already-latched wheel key -> close wheel immediately!
+            latchedIds.remove(item.id)
+            val keyName = latchedKeyById.remove(item.id) ?: item.key
+            latchClosingIds.add(item.id)
+            pressedIds.remove(item.id)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            setRemoteKey(keyName, false)
+            return
+        }
         pressedIds[item.id] = true
         pressedAtMs[item.id] = android.os.SystemClock.uptimeMillis()
         comboFiredIds.remove(item.id)
+        latchClosingIds.remove(item.id)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (isGenshinQuickBurstSlot(item)) {
             longPressJobs.remove(item.id)?.cancel()
@@ -239,6 +277,10 @@ fun GameOverlay(
 
     fun releaseButtonWithMinHold(item: VirtualControlItem) {
         val downAt = pressedAtMs.remove(item.id) ?: 0L
+        if (latchClosingIds.remove(item.id)) {
+            pressedIds.remove(item.id)
+            return
+        }
         val pendingJob = longPressJobs.remove(item.id)
         if (pendingJob != null && pendingJob.isActive) {
             // Lifted before 220ms long-press threshold -> fire crisp normal 1/2/3/4 character swap!
@@ -259,8 +301,15 @@ fun GameOverlay(
             pressedIds.remove(item.id)
             return
         }
-        val activeSpec = activeItemSpecs.remove(item.id) ?: RemoteKeySpec(item.key)
         val elapsed = android.os.SystemClock.uptimeMillis() - downAt
+        if (isLatchableHoldKey(item) && elapsed < 320L) {
+            // Short tap on Tab (轮盘): keep Tab HELD DOWN so the radial wheel stays open for 1-finger selection!
+            latchedIds[item.id] = true
+            latchedKeyById[item.id] = item.key
+            pressedIds[item.id] = true
+            return
+        }
+        val activeSpec = activeItemSpecs.remove(item.id) ?: RemoteKeySpec(item.key)
         val remaining = (65L - elapsed).coerceAtLeast(0L)
         if (remaining == 0L) {
             pressedIds.remove(item.id)
@@ -286,12 +335,26 @@ fun GameOverlay(
         }
     }
 
+    /**
+     * Releases ONLY exploration movement keys (WASD / Shift) when entering HSR combat/UI cursor-free mode.
+     * Crucially keeps held UI keys like Tab (Quick Wheel) & Alt alive so opening the radial wheel
+     * (which unlocks the OS cursor!) NEVER auto-releases Tab and slams the wheel shut!
+     */
+    fun releaseExplorationKeys() {
+        listOf("w", "a", "s", "d", "Shift").forEach { setRemoteKey(it, false) }
+        joyKnobState.value = Offset.Zero
+        joySprintingState.value = false
+    }
+
     fun releaseAllHeld() {
         longPressJobs.values.forEach { it.cancel() }
         longPressJobs.clear()
         comboJobs.values.forEach { it.cancel() }
         comboJobs.clear()
         comboFiredIds.clear()
+        latchedIds.clear()
+        latchedKeyById.clear()
+        latchClosingIds.clear()
         activeItemSpecs.clear()
         heldKeys.toList().forEach { setRemoteSpec(it, false) }
         heldMouseButtons.toList().forEach { setRemoteMouse(it, false) }
@@ -308,9 +371,14 @@ fun GameOverlay(
     val latestUiFreeMode by rememberUpdatedState(uiFreeMode)
     val latestHideForGamepad by rememberUpdatedState(hideForGamepad)
 
-    LaunchedEffect(uiFreeMode, hideForGamepad, profile.id) {
-        if (uiFreeMode || hideForGamepad) {
-            // Release any held exploration keys (e.g. WASD/Shift) cleanly on combat/menu/gamepad entry!
+    LaunchedEffect(uiFreeMode) {
+        if (uiFreeMode) {
+            releaseExplorationKeys()
+        }
+    }
+
+    LaunchedEffect(hideForGamepad) {
+        if (hideForGamepad) {
             releaseAllHeld()
         }
     }
@@ -652,7 +720,14 @@ fun GameOverlay(
                                             //   instant 1-finger swipe rotates 3D camera (RelMove)!
                                             //   (brief >=220ms hold + drag still works as fallback left-drag)
                                             val heldMs = change.uptimeMillis - camStartMs
-                                            if (latestAutoMapDrag) {
+                                            if (latchedIds.isNotEmpty()) {
+                                                // While Tab Quick Wheel is latched open, glide PC mouse cursor smoothly
+                                                // under the finger so wheel slices highlight in real time!
+                                                if (distFromStart > 4f) camMoved = true
+                                                if (delta != Offset.Zero) {
+                                                    latestOnMouseAbs("mouseMoved", normX(pos.x), normY(pos.y), "none")
+                                                }
+                                            } else if (latestAutoMapDrag) {
                                                 if (!camDragActive && distFromStart > 5f) {
                                                     camDragActive = true
                                                     camMoved = true
@@ -716,7 +791,15 @@ fun GameOverlay(
                                             }
                                             change.consume()
                                         } else if (pid == camPointer) {
-                                            if (camDragActive) {
+                                            if (latchedIds.isNotEmpty()) {
+                                                // Finger selected a slice on the latched Tab Quick Wheel:
+                                                // click at final pointer position and auto-release Tab 95ms later!
+                                                val tx = normX(pos.x)
+                                                val ty = normY(pos.y)
+                                                latestOnMouseAbs("mousePressed", tx, ty, "left")
+                                                latestOnMouseAbs("mouseReleased", tx, ty, "left")
+                                                releaseLatchedKeysAfterSelection()
+                                            } else if (camDragActive) {
                                                 latestOnMouseAbs("mouseReleased", normX(pos.x), normY(pos.y), "left")
                                                 camDragActive = false
                                             } else if (!camMoved && (change.uptimeMillis - camStartMs) < 250L) {
@@ -779,8 +862,9 @@ fun GameOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             drawerItems.forEach { dItem ->
-                                val isDown = pressedIds[dItem.id] == true
-                                val dAccent = parseAccent(dItem.accentHex)
+                                val isLatched = latchedIds[dItem.id] == true
+                                val isDown = pressedIds[dItem.id] == true || isLatched
+                                val dAccent = if (isLatched) Color(0xFFFBBF24) else parseAccent(dItem.accentHex)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier

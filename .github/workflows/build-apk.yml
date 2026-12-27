@@ -102,7 +102,6 @@ jobs:
 
           Copy-Item "点我一键启动.bat" "$stage/"
           Copy-Item "start.bat" "$stage/"
-          Copy-Item "start-tray.bat" "$stage/"
           Copy-Item "package.json" "$stage/"
           Copy-Item "package-lock.json" "$stage/"
           Copy-Item "README.md" "$stage/"
@@ -118,9 +117,9 @@ jobs:
             "【第 1 步】完整解压本压缩包到任意文件夹（不要直接在压缩包里运行）",
             "         确保电脑已安装 Node.js 18+（https://nodejs.org/）与 Google Antigravity。",
             "",
-            "【第 2 步】直接双击根目录的「点我一键启动.bat」",
-            "         - 弹出 Windows 管理员权限框时请点「是」（解锁所有游戏与高权限窗口鼠标控制）",
-            "         - 首次运行会自动装依赖、在右下角托盘静默运行，并自动弹出高清二维码网页",
+            "【第 2 步】直接双击根目录的「点我一键启动.bat」（或「start.bat」）",
+            "         - 弹出 Windows 管理员权限框时请点「是」（解锁所有游戏与高权限窗口鼠标控制并自动放行防火墙）",
+            "         - 首次运行会自动装依赖，并在终端显示局域网/Tailscale 连接地址与二维码",
             "         - （即使把文件夹交给 AI 执行 npm install && npm start，现在也会自动拉起桌面控制引擎）",
             "",
             "【第 3 步】手机安装 AntigravityMobile-v$ver-Android.apk",
@@ -128,7 +127,7 @@ jobs:
             "",
             "【如果屏幕页仍点不动（只看这一条）】",
             "         打开电脑「Windows 安全中心 -> 病毒和威胁防护 -> 保护历史记录」，",
-            "         如果看到 desktop-helper.exe 被误拦截，点「允许/还原」，然后右键右下角托盘图标点「重启」即可！"
+            "         如果看到 desktop-helper.exe 被误拦截，点「允许/还原」，然后重新双击启动脚本即可！"
           ) -join "`r`n"
           [System.IO.File]::WriteAllText("$PWD/$stage/使用说明.txt", $guide, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -168,7 +167,7 @@ jobs:
           直接下载对应安装包即可开箱使用（无需安装 Rust 或 Android Studio）：
 
           - **📱 安卓客户端**：\`AntigravityMobile-${TAG}-Android.apk\`（纯净原生反重力图标，永久固定签名支持应用内直接覆盖更新）
-          - **💻 Windows 便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（静态编译免 VC++ 运行库，解压后双击 \`点我一键启动.bat\` 即可零黑窗托盘运行）
+          - **💻 Windows 便携包**：\`AntigravityMobile-${TAG}-Windows.zip\`（静态编译免 VC++ 运行库，解压后双击 \`点我一键启动.bat\` 即可一键运行）
 
           ### 核心旗舰特性
           - 🎮 **HEVC (H.265) 16Mbps 原画 60fps 极速游戏串流**：显卡硬件 \`hevc_nvenc\` / \`hevc_amf\` 零拷贝编码 + BT.709 影院色彩 + 高通/联发科硬解直出 \`SurfaceView\`；自研 **UDP 5002 交错前向纠错 (FEC)** + 内核实时 GPU 调度防打怪掉帧，闲置 6 秒自动 **0W 休眠**

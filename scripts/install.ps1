@@ -92,25 +92,24 @@ try {
     Pop-Location
 }
 
-# 5. Create Desktop shortcuts (Tray silent mode + Console mode) & launch!
-Write-Host '[5/5] 正在创建桌面快捷方式并启动托盘服务...' -ForegroundColor Cyan
+# 5. Create Desktop shortcut for start.bat & launch!
+Write-Host '[5/5] 正在创建桌面快捷方式并启动服务...' -ForegroundColor Cyan
 $desktop = [Environment]::GetFolderPath('Desktop')
 $wsh = New-Object -ComObject WScript.Shell
 
-$trayVbs = Join-Path $InstallDir 'scripts\launch-tray-hidden.vbs'
-$shortcut = $wsh.CreateShortcut((Join-Path $desktop 'Antigravity手机伴侣（托盘版）.lnk'))
-$shortcut.TargetPath = 'wscript.exe'
-$shortcut.Arguments = "//B `"$trayVbs`""
+$startBat = Join-Path $InstallDir 'start.bat'
+$shortcut = $wsh.CreateShortcut((Join-Path $desktop '启动Antigravity手机伴侣.lnk'))
+$shortcut.TargetPath = $startBat
 $shortcut.WorkingDirectory = $InstallDir
-$shortcut.Description = 'Antigravity Mobile 移动伴侣（系统托盘无黑框版）'
+$shortcut.Description = 'Antigravity Mobile 移动伴侣（一键启动脚本）'
 $shortcut.Save()
 
-Start-Process -FilePath 'wscript.exe' -ArgumentList "//B `"$trayVbs`"" -WorkingDirectory $InstallDir
+Start-Process -FilePath $startBat -WorkingDirectory $InstallDir
 Start-Sleep -Seconds 3
 Start-Process 'http://localhost:5000/connect'
 
 Write-Host ''
-Write-Host '✅ 安装完成！Antigravity 手机伴侣已在右下角系统托盘静默运行。' -ForegroundColor Green
+Write-Host '✅ 安装完成！Antigravity 手机伴侣已通过脚本启动运行。' -ForegroundColor Green
 Write-Host '📱 已自动打开高清扫码页 (http://localhost:5000/connect)，用手机端扫码即可连接！' -ForegroundColor Green
 Write-Host "📥 安卓客户端 APK 请在手机浏览器打开下载：https://github.com/$Repo/releases/latest" -ForegroundColor Cyan
 Write-Host ''
