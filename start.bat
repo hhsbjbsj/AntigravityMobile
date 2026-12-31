@@ -70,8 +70,9 @@ if not exist "%~dp0node_modules\" (
     echo.
 )
 
-REM --- Clean old port 5000 / UDP 5002 / zombie ffmpeg capture processes
+REM --- Clean old port 5000 / UDP 5002 / boot pre-login bridge / zombie ffmpeg capture processes
 echo [2/3] 正在清理旧的服务进程与残留采集进程...
+schtasks /End /TN "AntigravityMobileBoot" >nul 2>&1
 taskkill /F /T /IM desktop-helper.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | Where-Object { $_.CommandLine -match 'ddagrab' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1

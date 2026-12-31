@@ -102,6 +102,8 @@ jobs:
 
           Copy-Item "点我一键启动.bat" "$stage/"
           Copy-Item "start.bat" "$stage/"
+          Copy-Item "开启开机自启.bat" "$stage/"
+          Copy-Item "关闭开机自启.bat" "$stage/"
           Copy-Item "package.json" "$stage/"
           Copy-Item "package-lock.json" "$stage/"
           Copy-Item "README.md" "$stage/"

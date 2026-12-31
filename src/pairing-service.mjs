@@ -10,10 +10,12 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { randomBytes, randomInt, timingSafeEqual } from 'crypto';
 
-const DATA_DIR = join(process.cwd(), 'data');
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = join(__dirname, '..', 'data');
 const STORE = join(DATA_DIR, 'pairing.json');
 
 let state = { code: null, devices: [] }; // devices: [{ token, name, pairedAt }]
