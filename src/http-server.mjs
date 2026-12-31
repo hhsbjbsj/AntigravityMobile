@@ -15,7 +15,7 @@ import express from 'express';
 import { networkInterfaces, tmpdir, hostname } from 'os';
 import { createServer } from 'http';
 import dgram from 'dgram';
-import { spawn } from 'child_process';
+import { spawn, execFile } from 'child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import { join, dirname, extname, basename, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -2642,20 +2642,106 @@ app.post('/api/screen/keep-awake', (req, res) => {
 // ============================================================================
 let scheduledShutdownAt = null;
 
-app.get('/api/power/status', (req, res) => {
+function queryWindowsAutoStart() {
+    return new Promise((resolveDone) => {
+        if (process.platform !== 'win32') return resolveDone(false);
+        execFile('schtasks.exe', ['/Query', '/TN', 'AntigravityMobileLogon'], { windowsHide: true, timeout: 5000 }, (err) => {
+            resolveDone(!err);
+        });
+    });
+}
+
+function setWindowsAutoStart(enabled) {
+    return new Promise((resolveDone) => {
+        if (process.platform !== 'win32') {
+            return resolveDone({ success: false, autoStart: false, error: '当前仅支持 Windows 开机自启配置' });
+        }
+        const ps = enabled
+            ? [
+                "$id = [Security.Principal.WindowsIdentity]::GetCurrent();",
+                "$p = New-Object Security.Principal.WindowsPrincipal($id);",
+                "if (-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Error 'NEED_ADMIN'; exit 2 }",
+                "$root = $env:AGM_ROOT.TrimEnd('\\');",
+                "$bootBat = Join-Path $root 'scripts\\boot-power-bridge.bat';",
+                "$startBat = Join-Path $root 'start.bat';",
+                "$user = $id.Name;",
+                "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable;",
+                "Unregister-ScheduledTask -TaskName 'AntigravityMobileBoot' -Confirm:$false -ErrorAction SilentlyContinue;",
+                "Unregister-ScheduledTask -TaskName 'AntigravityMobileLogon' -Confirm:$false -ErrorAction SilentlyContinue;",
+                "$bootAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c \"' + $bootBat + '\"') -WorkingDirectory $root;",
+                "$bootTrigger = New-ScheduledTaskTrigger -AtStartup;",
+                "$bootPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest;",
+                "Register-ScheduledTask -TaskName 'AntigravityMobileBoot' -Action $bootAction -Trigger $bootTrigger -Principal $bootPrincipal -Settings $settings -Force | Out-Null;",
+                "$logonAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c \"' + $startBat + '\"') -WorkingDirectory $root;",
+                "$logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $user;",
+                "$logonPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest;",
+                "Register-ScheduledTask -TaskName 'AntigravityMobileLogon' -Action $logonAction -Trigger $logonTrigger -Principal $logonPrincipal -Settings $settings -Force | Out-Null;",
+            ].join(' ')
+            : [
+                "$id = [Security.Principal.WindowsIdentity]::GetCurrent();",
+                "$p = New-Object Security.Principal.WindowsPrincipal($id);",
+                "if (-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Error 'NEED_ADMIN'; exit 2 }",
+                "Stop-ScheduledTask -TaskName 'AntigravityMobileBoot' -ErrorAction SilentlyContinue;",
+                "Unregister-ScheduledTask -TaskName 'AntigravityMobileBoot' -Confirm:$false -ErrorAction SilentlyContinue;",
+                "Unregister-ScheduledTask -TaskName 'AntigravityMobileLogon' -Confirm:$false -ErrorAction SilentlyContinue;",
+            ].join(' ');
+
+        execFile(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps],
+            { env: { ...process.env, AGM_ROOT: PROJECT_ROOT }, windowsHide: true, timeout: 15000 },
+            (err, _stdout, stderr) => {
+                if (err) {
+                    const needAdmin = String(stderr || '').includes('NEED_ADMIN') || err.code === 2;
+                    return resolveDone({
+                        success: false,
+                        autoStart: !enabled,
+                        error: needAdmin
+                            ? '需要电脑端以管理员身份运行启动脚本才能修改开机自启'
+                            : (String(stderr || err.message || '配置失败').trim().slice(0, 140)),
+                    });
+                }
+                resolveDone({
+                    success: true,
+                    autoStart: enabled,
+                    message: enabled
+                        ? '已开启电脑开机自启：远程开机后会自动启动服务，随时可再次关机/控屏'
+                        : '已关闭电脑开机自启',
+                });
+            }
+        );
+    });
+}
+
+app.get('/api/power/status', async (req, res) => {
     try {
         const net = detectNetworkAddresses();
         const activeSchedule = (scheduledShutdownAt && scheduledShutdownAt > Date.now())
             ? scheduledShutdownAt
             : null;
         if (!activeSchedule) scheduledShutdownAt = null;
+        const autoStart = await queryWindowsAutoStart();
         res.json({
             mac: net.mac,
             platform: process.platform,
             scheduledShutdownAt: activeSchedule,
+            autoStart,
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/power/autostart', Pairing.requirePaired, async (req, res) => {
+    try {
+        const enabled = Boolean(req.body?.enabled);
+        const result = await setWindowsAutoStart(enabled);
+        if (result.success) {
+            emitEvent('info', enabled ? '📱 手机端已开启电脑开机自启' : '📱 手机端已关闭电脑开机自启');
+        }
+        res.json(result);
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
     }
 });
 

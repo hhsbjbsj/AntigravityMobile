@@ -341,9 +341,12 @@ fun SettingsScreen(
                 message = state.powerMessage,
                 messageOk = state.powerOk,
                 scheduledShutdownAt = state.scheduledShutdownAt,
+                autoStart = state.hostAutoStart,
+                autoStartAvailable = state.hostAutoStartAvailable,
                 onMacChange = vm::onHostMac,
                 onWake = vm::wakePc,
                 onPowerAction = vm::sendPowerAction,
+                onToggleAutoStart = vm::setHostAutoStart,
             )
 
             Spacer(Modifier.height(24.dp))
@@ -437,9 +440,12 @@ private fun PowerControlCard(
     message: String?,
     messageOk: Boolean,
     scheduledShutdownAt: Long?,
+    autoStart: Boolean,
+    autoStartAvailable: Boolean,
     onMacChange: (String) -> Unit,
     onWake: () -> Unit,
     onPowerAction: (String, Int?) -> Unit,
+    onToggleAutoStart: (Boolean) -> Unit,
 ) {
     var pendingConfirm by remember { mutableStateOf<Triple<String, String, Int?>?>(null) }
 
@@ -509,6 +515,41 @@ private fun PowerControlCard(
                 Icon(Icons.Filled.PowerSettingsNew, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("局域网一键远程开机（WoL）")
+            }
+
+            // Remote toggle for Windows Boot + Logon auto-start (so WoL-booted PC auto-starts script!)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            "电脑开机自动启动伴侣脚本",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (autoStartAvailable) {
+                                "开启后每次远程开机自动拉起电脑端服务，不用碰电脑即可再次远程关机与控屏。"
+                            } else {
+                                "连上电脑端后可一键远程开关机自启。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoStart,
+                        enabled = !busy && autoStartAvailable,
+                        onCheckedChange = onToggleAutoStart,
+                    )
+                }
             }
 
             if (scheduledShutdownAt != null && scheduledShutdownAt > System.currentTimeMillis()) {

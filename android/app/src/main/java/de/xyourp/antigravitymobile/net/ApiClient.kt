@@ -377,6 +377,11 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
             if (delaySec != null) put("delaySec", delaySec)
         }.toString()))
 
+    suspend fun setHostAutoStart(enabled: Boolean): PowerActionResponse =
+        json.decodeFromString(postRaw("/api/power/autostart", buildJsonObject {
+            put("enabled", enabled)
+        }.toString()))
+
     suspend fun screenClick(x: Double, y: Double) {
         postRaw("/api/screen/click", buildJsonObject { put("x", x); put("y", y) }.toString())
     }

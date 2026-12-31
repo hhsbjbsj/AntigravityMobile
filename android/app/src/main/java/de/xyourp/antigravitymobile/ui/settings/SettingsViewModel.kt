@@ -68,6 +68,8 @@ data class SettingsUiState(
     val powerMessage: String? = null,
     val powerOk: Boolean = true,
     val scheduledShutdownAt: Long? = null,
+    val hostAutoStart: Boolean = false,
+    val hostAutoStartAvailable: Boolean = false,
 )
 
 class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
@@ -132,8 +134,51 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 _state.value = _state.value.copy(
                     hostMac = learned ?: _state.value.hostMac,
                     scheduledShutdownAt = st.scheduledShutdownAt,
+                    hostAutoStart = st.autoStart ?: _state.value.hostAutoStart,
+                    hostAutoStartAvailable = st.autoStart != null,
                 )
             }
+        }
+    }
+
+    fun setHostAutoStart(enabled: Boolean) {
+        if (_state.value.powerBusy) return
+        val prev = _state.value.hostAutoStart
+        _state.value = _state.value.copy(hostAutoStart = enabled, powerBusy = true, powerMessage = null)
+        viewModelScope.launch {
+            runCatching { repo.api.setHostAutoStart(enabled) }
+                .onSuccess { res ->
+                    if (res.success) {
+                        _state.value = _state.value.copy(
+                            hostAutoStart = res.autoStart ?: enabled,
+                            hostAutoStartAvailable = true,
+                            powerBusy = false,
+                            powerOk = true,
+                            powerMessage = res.message ?: if (enabled) "已开启电脑开机自启" else "已关闭电脑开机自启",
+                        )
+                    } else {
+                        _state.value = _state.value.copy(
+                            hostAutoStart = prev,
+                            powerBusy = false,
+                            powerOk = false,
+                            powerMessage = res.error ?: "开机自启设置失败",
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val raw = err.message.orEmpty()
+                    val hint = when {
+                        raw.contains("403") -> "请先完成 6 位配对码配对"
+                        raw.contains("404") -> "请先重启一次电脑端脚本以启用开机自启开关"
+                        else -> raw.ifBlank { "无法连接电脑" }
+                    }
+                    _state.value = _state.value.copy(
+                        hostAutoStart = prev,
+                        powerBusy = false,
+                        powerOk = false,
+                        powerMessage = "开机自启设置失败：$hint",
+                    )
+                }
         }
     }
 

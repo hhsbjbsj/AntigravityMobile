@@ -486,6 +486,7 @@ data class PowerStatusResponse(
     val mac: String? = null,
     val platform: String = "",
     val scheduledShutdownAt: Long? = null,
+    val autoStart: Boolean? = null,
 )
 
 @Serializable
@@ -494,6 +495,7 @@ data class PowerActionResponse(
     val message: String? = null,
     val error: String? = null,
     val scheduledShutdownAt: Long? = null,
+    val autoStart: Boolean? = null,
 )
 
 @Serializable
