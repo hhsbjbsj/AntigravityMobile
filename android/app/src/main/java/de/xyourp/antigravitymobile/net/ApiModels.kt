@@ -482,6 +482,21 @@ data class KeepAwakeResponse(
 )
 
 @Serializable
+data class PowerStatusResponse(
+    val mac: String? = null,
+    val platform: String = "",
+    val scheduledShutdownAt: Long? = null,
+)
+
+@Serializable
+data class PowerActionResponse(
+    val success: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+    val scheduledShutdownAt: Long? = null,
+)
+
+@Serializable
 data class ClipboardResponse(val text: String = "", val error: String? = null)
 
 @Serializable

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -39,6 +40,10 @@ fun NotConnectedScreen(
     configured: Boolean,
     address: String?,
     connecting: Boolean,
+    hostMac: String = "",
+    wakeStatus: String? = null,
+    waking: Boolean = false,
+    onWakePc: () -> Unit = {},
     discoveredHosts: List<DiscoveredHost> = emptyList(),
     discovering: Boolean = false,
     onDiscover: () -> Unit = {},
@@ -129,6 +134,24 @@ fun NotConnectedScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+
+            if (configured && hostMac.isNotBlank()) {
+                Button(onClick = onWakePc, enabled = !waking, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.PowerSettingsNew, null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (waking) "正在发送局域网唤醒包…" else "一键远程开机（WoL）")
+                }
+                wakeStatus?.let { msg ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
             }
 
             Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {

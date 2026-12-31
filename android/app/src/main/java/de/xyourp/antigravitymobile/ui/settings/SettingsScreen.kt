@@ -21,10 +21,20 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
@@ -324,6 +334,20 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
+            // Remote PC Power Control + Auto-MAC Wake-on-LAN (WoL)
+            PowerControlCard(
+                mac = state.hostMac,
+                busy = state.powerBusy,
+                message = state.powerMessage,
+                messageOk = state.powerOk,
+                scheduledShutdownAt = state.scheduledShutdownAt,
+                onMacChange = vm::onHostMac,
+                onWake = vm::wakePc,
+                onPowerAction = vm::sendPowerAction,
+            )
+
+            Spacer(Modifier.height(24.dp))
+
             // Clipboard sync (moved here from the top-bar overflow menu).
             Text("剪贴板同步", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
@@ -402,6 +426,173 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PowerControlCard(
+    mac: String,
+    busy: Boolean,
+    message: String?,
+    messageOk: Boolean,
+    scheduledShutdownAt: Long?,
+    onMacChange: (String) -> Unit,
+    onWake: () -> Unit,
+    onPowerAction: (String, Int?) -> Unit,
+) {
+    var pendingConfirm by remember { mutableStateOf<Triple<String, String, Int?>?>(null) }
+
+    pendingConfirm?.let { (action, title, delaySec) ->
+        AlertDialog(
+            onDismissRequest = { pendingConfirm = null },
+            title = { Text("确认$title？") },
+            text = {
+                Text(
+                    when (action) {
+                        "shutdown" -> if ((delaySec ?: 5) <= 10) "电脑将在 5 秒后关机，请确认电脑上的重要文件已保存。" else "电脑将在 ${(delaySec ?: 900) / 60} 分钟后自动关机（期间可随时取消）。"
+                        "reboot" -> "电脑将在 5 秒后重新启动。"
+                        "sleep" -> "电脑将立即进入低功耗睡眠状态，之后可在局域网通过「远程开机」唤醒。"
+                        else -> "确认向电脑发送「$title」指令吗？"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingConfirm = null
+                        onPowerAction(action, delaySec)
+                    },
+                ) { Text("确认执行") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirm = null }) { Text("取消") }
+            },
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.PowerSettingsNew, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("远程开关机与电源控制", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "关机/锁屏/睡眠支持局域网与 Tailscale；局域网 WoL 远程开机需主机插电待机。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = mac,
+                onValueChange = onMacChange,
+                label = { Text("电脑网卡 MAC（连接后自动获取）") },
+                placeholder = { Text("例如 74:56:3C:F7:87:49") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Button(
+                onClick = onWake,
+                enabled = !busy && mac.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.PowerSettingsNew, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("局域网一键远程开机（WoL）")
+            }
+
+            if (scheduledShutdownAt != null && scheduledShutdownAt > System.currentTimeMillis()) {
+                val minsLeft = (((scheduledShutdownAt - System.currentTimeMillis()) / 60000L) + 1).coerceAtLeast(1)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "⏰ 已预约约 $minsLeft 分钟后关机",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        TextButton(onClick = { onPowerAction("cancel_shutdown", null) }, enabled = !busy) {
+                            Text("取消关机", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onPowerAction("lock", null) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Lock, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("锁屏")
+                }
+                OutlinedButton(
+                    onClick = { pendingConfirm = Triple("sleep", "电脑睡眠", null) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.NightsStay, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("睡眠")
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { pendingConfirm = Triple("reboot", "重启电脑", 5) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.RestartAlt, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("重启")
+                }
+                OutlinedButton(
+                    onClick = { pendingConfirm = Triple("shutdown", "立即关机", 5) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.PowerSettingsNew, null, tint = RejectRed, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("立即关机", color = RejectRed)
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(15 to "15分关机", 30 to "30分关机", 60 to "60分关机").forEach { (mins, lbl) ->
+                    OutlinedButton(
+                        onClick = { pendingConfirm = Triple("shutdown", "${mins}分钟后定时关机", mins * 60) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Filled.Schedule, null, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+
+            message?.let { ResultLine(it, ok = messageOk) }
         }
     }
 }

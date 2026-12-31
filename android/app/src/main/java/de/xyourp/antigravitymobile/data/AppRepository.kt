@@ -54,6 +54,7 @@ class AppRepository(private val settingsStore: SettingsStore) {
     val savedHosts: Flow<List<SavedHost>> = settingsStore.savedHosts
     val lastTab: Flow<String?> = settingsStore.lastTab
     val gameOverlayJson: Flow<String?> = settingsStore.gameOverlayJson
+    val hostMac: Flow<String> = settingsStore.hostMac
 
     init {
         settingsStore.settings
@@ -76,15 +77,21 @@ class AppRepository(private val settingsStore: SettingsStore) {
                         ?.takeIf { it.isNotBlank() && it != "null" }
                     val tsIp = runCatching { obj["tailscaleIP"]?.jsonPrimitive?.content }.getOrNull()
                         ?.takeIf { it.isNotBlank() && it != "null" }
+                    val mac = runCatching { obj["mac"]?.jsonPrimitive?.content }.getOrNull()
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                        ?.uppercase()
                     val token = currentSettings.deviceToken
 
+                    if (mac != null) {
+                        settingsStore.saveHostMac(mac)
+                    }
                     if (lanIp != null) {
                         val label = if (hostname.isNotBlank()) "$hostname (局域网)" else lanIp
-                        settingsStore.upsertSavedHost(SavedHost(name = label, host = lanIp, port = port, deviceToken = token))
+                        settingsStore.upsertSavedHost(SavedHost(name = label, host = lanIp, port = port, deviceToken = token, mac = mac.orEmpty()))
                     }
                     if (tsIp != null) {
                         val label = if (hostname.isNotBlank()) "$hostname (Tailscale)" else tsIp
-                        settingsStore.upsertSavedHost(SavedHost(name = label, host = tsIp, port = port, deviceToken = token))
+                        settingsStore.upsertSavedHost(SavedHost(name = label, host = tsIp, port = port, deviceToken = token, mac = mac.orEmpty()))
                     }
                 }
             }
@@ -283,6 +290,10 @@ class AppRepository(private val settingsStore: SettingsStore) {
 
     suspend fun saveGameOverlayJson(jsonStr: String) {
         settingsStore.saveGameOverlayJson(jsonStr)
+    }
+
+    suspend fun saveHostMac(mac: String) {
+        settingsStore.saveHostMac(mac)
     }
 
     /**

@@ -13,6 +13,7 @@ import de.xyourp.antigravitymobile.net.AppUpdater
 import de.xyourp.antigravitymobile.net.DiscoveredHost
 import de.xyourp.antigravitymobile.net.LanDiscovery
 import de.xyourp.antigravitymobile.net.ReleaseUpdateInfo
+import de.xyourp.antigravitymobile.net.WakeOnLan
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -62,6 +63,11 @@ data class SettingsUiState(
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val discovering: Boolean = false,
     val updateState: UpdateUiState = UpdateUiState.Idle,
+    val hostMac: String = "",
+    val powerBusy: Boolean = false,
+    val powerMessage: String? = null,
+    val powerOk: Boolean = true,
+    val scheduledShutdownAt: Long? = null,
 )
 
 class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
@@ -77,6 +83,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
             val tilt = repo.cursorTilt.first()
             val offsetY = repo.cursorOffsetY.first()
             val keepAlive = repo.keepAliveEnabled.first()
+            val savedMac = repo.hostMac.first()
             _state.value = _state.value.copy(
                 host = s.host,
                 restPort = s.restPort.toString(),
@@ -87,6 +94,7 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 cursorOffsetY = offsetY,
                 paired = s.deviceToken.isNotBlank(),
                 keepAliveEnabled = keepAlive,
+                hostMac = savedMac,
                 loaded = true,
             )
             // Query live host keep-awake (anti-sleep) status if bridge is reachable
@@ -98,6 +106,93 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                     )
                 }
             }
+            refreshPowerStatus()
+        }
+        // Keep UI MAC synced whenever host_endpoints updates DataStore in the background
+        viewModelScope.launch {
+            repo.hostMac.collect { mac ->
+                if (mac.isNotBlank() && _state.value.hostMac.isBlank()) {
+                    _state.value = _state.value.copy(hostMac = mac)
+                }
+            }
+        }
+    }
+
+    fun onHostMac(v: String) {
+        _state.value = _state.value.copy(hostMac = v.trim().uppercase(), powerMessage = null)
+    }
+
+    fun refreshPowerStatus() {
+        viewModelScope.launch {
+            runCatching { repo.api.powerStatus() }.onSuccess { st ->
+                val learned = st.mac?.takeIf { it.isNotBlank() }?.uppercase()
+                if (learned != null) {
+                    repo.saveHostMac(learned)
+                }
+                _state.value = _state.value.copy(
+                    hostMac = learned ?: _state.value.hostMac,
+                    scheduledShutdownAt = st.scheduledShutdownAt,
+                )
+            }
+        }
+    }
+
+    fun wakePc() {
+        val rawMac = _state.value.hostMac.trim()
+        if (rawMac.isBlank()) {
+            _state.value = _state.value.copy(
+                powerOk = false,
+                powerMessage = "尚未获取到电脑网卡 MAC 地址：请先在电脑开机状态下连过一次，或手动填入 MAC 地址。",
+            )
+            return
+        }
+        _state.value = _state.value.copy(powerBusy = true, powerMessage = null)
+        viewModelScope.launch {
+            val res = WakeOnLan.send(rawMac)
+            res.onSuccess { pretty ->
+                repo.saveHostMac(pretty)
+                _state.value = _state.value.copy(
+                    hostMac = pretty,
+                    powerBusy = false,
+                    powerOk = true,
+                    powerMessage = "已向 $pretty 发送局域网唤醒包（WoL），电脑约 10–30 秒后开机上线！",
+                )
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    powerBusy = false,
+                    powerOk = false,
+                    powerMessage = "发送唤醒包失败：${err.message ?: "请确认手机已连入与电脑同一 Wi-Fi"}",
+                )
+            }
+        }
+    }
+
+    fun sendPowerAction(action: String, delaySec: Int? = null) {
+        if (_state.value.powerBusy) return
+        _state.value = _state.value.copy(powerBusy = true, powerMessage = null)
+        viewModelScope.launch {
+            runCatching { repo.api.powerAction(action, delaySec) }
+                .onSuccess { res ->
+                    _state.value = _state.value.copy(
+                        powerBusy = false,
+                        powerOk = res.success,
+                        powerMessage = res.message ?: res.error ?: if (res.success) "指令已执行" else "执行失败",
+                        scheduledShutdownAt = res.scheduledShutdownAt,
+                    )
+                }
+                .onFailure { err ->
+                    val raw = err.message.orEmpty()
+                    val hint = when {
+                        raw.contains("403") -> "请先完成 6 位配对码配对以解锁远程电源控制"
+                        raw.contains("404") -> "请先重启一次电脑端启动脚本以启用电源控制接口"
+                        else -> raw.ifBlank { "无法连接电脑" }
+                    }
+                    _state.value = _state.value.copy(
+                        powerBusy = false,
+                        powerOk = false,
+                        powerMessage = "电源控制失败：$hint",
+                    )
+                }
         }
     }
 
@@ -250,6 +345,9 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
             repo.saveCursorAlpha(_state.value.cursorAlpha)
             repo.saveCursorTilt(_state.value.cursorTilt)
             repo.saveCursorOffsetY(_state.value.cursorOffsetY)
+            if (_state.value.hostMac.isNotBlank()) {
+                repo.saveHostMac(WakeOnLan.normalizeMac(_state.value.hostMac) ?: _state.value.hostMac)
+            }
             _state.value = _state.value.copy(saved = true)
             onSaved()
         }

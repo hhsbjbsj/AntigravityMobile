@@ -714,13 +714,15 @@ function detectNetworkAddresses() {
             else if (ip.startsWith('10.')) score += 20;
             else score += 10;
             if (!ip.endsWith('.1')) score += 15;
-            lanCandidates.push({ ip, name, score });
+            const mac = (net.mac && net.mac !== '00:00:00:00:00:00') ? net.mac.toUpperCase() : null;
+            lanCandidates.push({ ip, name, score, mac });
         }
     }
     lanCandidates.sort((a, b) => b.score - a.score);
     const lanIP = lanCandidates[0]?.ip || null;
+    const mac = lanCandidates.find(c => c.mac)?.mac || null;
     const allLanIPs = [...new Set(lanCandidates.map(c => c.ip))];
-    return { lanIP, tailscaleIP, allLanIPs };
+    return { lanIP, tailscaleIP, allLanIPs, mac };
 }
 
 function buildConnectPayload(mode = 'auto') {
@@ -2634,6 +2636,106 @@ app.post('/api/screen/keep-awake', (req, res) => {
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+// ============================================================================
+// Remote PC Power Control (Lock / Sleep / Shutdown / Scheduled Shutdown / Reboot)
+// + Automatic Primary Ethernet MAC Address Reporting for Mobile Wake-on-LAN (WoL)
+// ============================================================================
+let scheduledShutdownAt = null;
+
+app.get('/api/power/status', (req, res) => {
+    try {
+        const net = detectNetworkAddresses();
+        const activeSchedule = (scheduledShutdownAt && scheduledShutdownAt > Date.now())
+            ? scheduledShutdownAt
+            : null;
+        if (!activeSchedule) scheduledShutdownAt = null;
+        res.json({
+            mac: net.mac,
+            platform: process.platform,
+            scheduledShutdownAt: activeSchedule,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/power/action', Pairing.requirePaired, (req, res) => {
+    try {
+        const action = String(req.body?.action || '').trim().toLowerCase();
+        const delaySec = Math.max(5, Math.min(86400, Math.round(Number(req.body?.delaySec) || 5)));
+
+        const runDetached = (cmd, args) => {
+            const child = spawn(cmd, args, {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+            });
+            child.unref();
+        };
+
+        if (process.platform !== 'win32') {
+            return res.status(400).json({ success: false, error: '当前仅支持 Windows 远程电源控制' });
+        }
+
+        switch (action) {
+            case 'lock':
+                runDetached('rundll32.exe', ['user32.dll,LockWorkStation']);
+                emitEvent('info', '📱 手机端已触发电脑锁屏');
+                return res.json({ success: true, message: '电脑已锁屏', scheduledShutdownAt });
+
+            case 'sleep':
+                setTimeout(() => {
+                    try {
+                        runDetached('powershell.exe', [
+                            '-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+                            "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
+                        ]);
+                    } catch { /* ignore */ }
+                }, 400);
+                emitEvent('info', '📱 手机端已触发电脑进入睡眠');
+                return res.json({ success: true, message: '电脑正在进入睡眠状态…', scheduledShutdownAt });
+
+            case 'shutdown': {
+                try { runDetached('shutdown.exe', ['/a']); } catch { /* ignore */ }
+                setTimeout(() => {
+                    try {
+                        runDetached('shutdown.exe', ['/s', '/t', String(delaySec), '/c', 'Antigravity Mobile 远程关机']);
+                    } catch { /* ignore */ }
+                }, 250);
+                scheduledShutdownAt = Date.now() + delaySec * 1000;
+                const mins = Math.round(delaySec / 60);
+                const msg = delaySec <= 10
+                    ? `电脑将在 ${delaySec} 秒后关机`
+                    : `已设置定时关机：将在 ${mins} 分钟后关机（可随时取消）`;
+                emitEvent('info', `📱 ${msg}`);
+                return res.json({ success: true, message: msg, scheduledShutdownAt });
+            }
+
+            case 'reboot':
+                try { runDetached('shutdown.exe', ['/a']); } catch { /* ignore */ }
+                setTimeout(() => {
+                    try {
+                        runDetached('shutdown.exe', ['/r', '/t', '5', '/c', 'Antigravity Mobile 远程重启']);
+                    } catch { /* ignore */ }
+                }, 250);
+                scheduledShutdownAt = null;
+                emitEvent('info', '📱 手机端已触发电脑重启（5 秒后）');
+                return res.json({ success: true, message: '电脑将在 5 秒后重启', scheduledShutdownAt: null });
+
+            case 'cancel_shutdown':
+                runDetached('shutdown.exe', ['/a']);
+                scheduledShutdownAt = null;
+                emitEvent('info', '📱 手机端已取消定时关机');
+                return res.json({ success: true, message: '已取消定时关机计划', scheduledShutdownAt: null });
+
+            default:
+                return res.status(400).json({ success: false, error: `未知电源指令: ${action}` });
+        }
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
 // Switch the screen video codec & stream tuning: { codec: "h264" | "jpeg", fps?, bitrateKbps?, maxW? }.
 app.post('/api/screen/codec', Pairing.requirePaired, (req, res) => {
     try {
@@ -3305,6 +3407,7 @@ wss.on('connection', (ws, req) => {
                 lanIP: net.lanIP,
                 tailscaleIP: net.tailscaleIP,
                 allLanIPs: net.allLanIPs,
+                mac: net.mac,
             },
             ts: new Date().toISOString()
         }));

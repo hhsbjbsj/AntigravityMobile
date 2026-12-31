@@ -8,6 +8,7 @@ data class SavedHost(
     val host: String,
     val port: Int = 5000,
     val deviceToken: String = "",
+    val mac: String = "",
 )
 
 /**

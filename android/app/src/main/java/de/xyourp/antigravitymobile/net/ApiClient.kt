@@ -368,6 +368,15 @@ class ApiClient(private val settingsProvider: () -> ConnectionSettings) {
     suspend fun setKeepAwake(enabled: Boolean): KeepAwakeResponse =
         json.decodeFromString(postRaw("/api/screen/keep-awake", buildJsonObject { put("enabled", enabled) }.toString()))
 
+    suspend fun powerStatus(): PowerStatusResponse =
+        json.decodeFromString(getRaw("/api/power/status"))
+
+    suspend fun powerAction(action: String, delaySec: Int? = null): PowerActionResponse =
+        json.decodeFromString(postRaw("/api/power/action", buildJsonObject {
+            put("action", action)
+            if (delaySec != null) put("delaySec", delaySec)
+        }.toString()))
+
     suspend fun screenClick(x: Double, y: Double) {
         postRaw("/api/screen/click", buildJsonObject { put("x", x); put("y", y) }.toString())
     }

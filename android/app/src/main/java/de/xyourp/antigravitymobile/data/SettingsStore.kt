@@ -34,6 +34,7 @@ class SettingsStore(private val context: Context) {
         val SAVED_HOSTS = stringPreferencesKey("saved_hosts_json")
         val LAST_TAB = stringPreferencesKey("last_tab")
         val GAME_OVERLAY_JSON = stringPreferencesKey("game_overlay_json")
+        val HOST_MAC = stringPreferencesKey("host_mac")
     }
 
     val settings: Flow<ConnectionSettings> = context.dataStore.data.map { p ->
@@ -63,6 +64,9 @@ class SettingsStore(private val context: Context) {
 
     /** Saved JSON for custom virtual gamepad / keyboard overlay layout. */
     val gameOverlayJson: Flow<String?> = context.dataStore.data.map { it[Keys.GAME_OVERLAY_JSON] }
+
+    /** Primary Ethernet MAC address learned from the PC for Wake-on-LAN remote boot. */
+    val hostMac: Flow<String> = context.dataStore.data.map { it[Keys.HOST_MAC] ?: "" }
 
     suspend fun saveConnection(settings: ConnectionSettings) {
         context.dataStore.edit { p ->
@@ -112,6 +116,7 @@ class SettingsStore(private val context: Context) {
             entry.copy(
                 name = entry.name.ifBlank { prev.name },
                 deviceToken = entry.deviceToken.ifBlank { prev.deviceToken },
+                mac = entry.mac.ifBlank { prev.mac },
             )
         } else {
             entry.copy(name = entry.name.ifBlank { entry.host })
@@ -131,5 +136,9 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveGameOverlayJson(jsonStr: String) {
         context.dataStore.edit { it[Keys.GAME_OVERLAY_JSON] = jsonStr }
+    }
+
+    suspend fun saveHostMac(mac: String) {
+        context.dataStore.edit { it[Keys.HOST_MAC] = mac.trim().uppercase() }
     }
 }
