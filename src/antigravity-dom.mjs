@@ -276,10 +276,19 @@ function buildSharedHelpers(sel) {
             };
         }
 
-        // Running background tasks banner (e.g. "1 task running" / "2 tasks running")
-        const rtMatch = txt.match(/(\\d+)\\s+tasks?\\s+running/i) || txt.match(/(\\d+)\\s*个?(?:后台)?任务(?:正在)?运行/i);
-        if (rtMatch) {
-            out.runningTasks = parseInt(rtMatch[1], 10) || 0;
+        // Running background tasks banner (ONLY inspect short non-prose UI status nodes so
+        // agent prose mentioning "1 task running" or "1 个后台任务运行中" never false-positives!)
+        const statusNodes = [...art.querySelectorAll('div, span, button, p')];
+        for (const node of statusNodes) {
+            if (topProses.some(p => p === node || p.contains(node))) continue;
+            if (node.children.length > 2) continue;
+            const nt = (node.innerText || '').replace(/\\s+/g, ' ').trim();
+            if (!nt || nt.length > 36) continue;
+            const rtMatch = nt.match(/^(\\d+)\\s+tasks?\\s+running$/i) || nt.match(/^(\\d+)\\s*个?(?:后台)?任务(?:正在)?运行中?$/i);
+            if (rtMatch) {
+                out.runningTasks = parseInt(rtMatch[1], 10) || 0;
+                break;
+            }
         }
 
         // Live action buttons (Run / Accept / Reject)

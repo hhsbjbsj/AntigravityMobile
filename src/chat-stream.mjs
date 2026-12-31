@@ -125,10 +125,9 @@ function fuseDomWithTranscript(domModel) {
                 if (domTail.worked) trTail.worked = domTail.worked;
                 if (domTail.actions?.length) trTail.actions = domTail.actions;
                 if (domTail.changes) trTail.changes = domTail.changes;
-                if (domTail.runningTasks > 0) {
+                // Live DOM is authoritative for whether a background task is currently running right now
+                if (typeof domTail.runningTasks === 'number') {
                     trTail.runningTasks = domTail.runningTasks;
-                } else if (domTail.runningTasks === 0 && !trTail.runningTasks) {
-                    trTail.runningTasks = 0;
                 }
                 // If agent is actively streaming text not yet flushed to transcript.jsonl, show the newer tail
                 if (domTail.working && domTail.text) {

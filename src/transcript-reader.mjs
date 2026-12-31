@@ -388,8 +388,8 @@ export function readTranscriptById(conversationId) {
     let firstUserText = '';
     let currentAgent = null;
     const runningTaskIds = new Set();
-    let lastToolWasSchedule = false;
     const timerTaskIds = new Set();
+    const pendingToolQueue = [];
 
     const unquoteStr = (v) => {
         if (typeof v !== 'string') return '';
@@ -483,15 +483,19 @@ export function readTranscriptById(conversationId) {
             continue;
         }
 
-        // Track background task launch entries ("Tool is running as a background task with task id: ...")
+        // Track background task launch entries (MUST have status === 'RUNNING' and start cleanly
+        // at line 2 right after "Created At:" so normal command stdout quoting logs never false-positives!)
         if (entry.type === 'GENERIC' && typeof entry.content === 'string') {
-            const tidMatch = entry.content.match(/Tool is running as a background task with task id:\s*([^\s\r\n]+)/i);
-            if (tidMatch) {
-                const tid = tidMatch[1].trim();
-                if (lastToolWasSchedule) {
-                    timerTaskIds.add(tid);
-                } else {
-                    runningTaskIds.add(tid);
+            const toolName = pendingToolQueue.shift() || '';
+            if (entry.status === 'RUNNING') {
+                const tidMatch = entry.content.match(/^Created At:[^\n]*\r?\nTool is running as a background task with task id:\s*([0-9a-f-]+\/task-\d+)/i);
+                if (tidMatch) {
+                    const tid = tidMatch[1].trim();
+                    if (toolName === 'schedule') {
+                        timerTaskIds.add(tid);
+                    } else {
+                        runningTaskIds.add(tid);
+                    }
                 }
             }
             continue;
@@ -499,22 +503,29 @@ export function readTranscriptById(conversationId) {
 
         // System wakeup (timer fired, background task completed, or server restart)
         if (entry.source === 'SYSTEM') {
-            const sysText = typeof entry.content === 'string' ? entry.content : '';
+            let sysContent = entry.content;
+            if (Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')) {
+                const full = getFullLine(i);
+                if (full?.content) sysContent = full.content;
+            }
+            const sysText = typeof sysContent === 'string' ? sysContent : '';
+            const isStillRunningHeartbeat = /Background command is still running/i.test(sysText);
             if (/All your subagents and background tasks have been stopped/i.test(sysText)) {
                 runningTaskIds.clear();
                 timerTaskIds.clear();
-            } else {
+            } else if (!isStillRunningHeartbeat) {
                 const finMatch = sysText.match(/Task id\s+"([^"]+)"\s+finished/i);
                 if (finMatch) {
                     runningTaskIds.delete(finMatch[1]);
                     timerTaskIds.delete(finMatch[1]);
                 }
                 const senderMatch = sysText.match(/sender=([^\s]+)/i);
-                if (senderMatch && timerTaskIds.has(senderMatch[1])) {
+                if (senderMatch) {
+                    runningTaskIds.delete(senderMatch[1]);
                     timerTaskIds.delete(senderMatch[1]);
                 }
             }
-            if (currentAgent && !/Background command is still running/i.test(sysText)) {
+            if (currentAgent && !isStillRunningHeartbeat) {
                 currentAgent.timer = null;
             }
             continue;
@@ -538,11 +549,12 @@ export function readTranscriptById(conversationId) {
 
             const hasTools = Array.isArray(entry.tool_calls) && entry.tool_calls.length > 0;
             currentAgent.lastWasToolCall = hasTools;
-            lastToolWasSchedule = false;
+            pendingToolQueue.length = 0;
 
             if (hasTools) {
                 for (const tc of entry.tool_calls) {
                     const tcName = tc?.name || '';
+                    pendingToolQueue.push(tcName);
                     if (tcName === 'update_steps') {
                         const parsedSteps = parseStepsArg(tc?.args?.steps, i);
                         if (parsedSteps && parsedSteps.length > 0) {
@@ -561,7 +573,6 @@ export function readTranscriptById(conversationId) {
                         continue;
                     }
                     if (tcName === 'schedule') {
-                        lastToolWasSchedule = true;
                         const durSec = parseInt(unquoteStr(String(tc?.args?.DurationSeconds || '')), 10);
                         const createdMs = Date.parse(entry.created_at || entry.timestamp || '');
                         if (durSec > 0 && Number.isFinite(createdMs)) {
