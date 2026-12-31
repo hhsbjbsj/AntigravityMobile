@@ -252,9 +252,14 @@ class LiveSocket(private val scope: CoroutineScope) {
             }
         }
         val req = Request.Builder().url(settings.wsUrl).build()
-        webSocket = client.newWebSocket(req, listener)
-        gate.await()
-        webSocket = null
+        val ws = client.newWebSocket(req, listener)
+        webSocket = ws
+        try {
+            gate.await()
+        } finally {
+            ws.cancel()
+            if (webSocket === ws) webSocket = null
+        }
         return everOpen
     }
 

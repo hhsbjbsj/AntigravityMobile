@@ -387,6 +387,9 @@ export function readTranscriptById(conversationId) {
     let latestModel = '';
     let firstUserText = '';
     let currentAgent = null;
+    const runningTaskIds = new Set();
+    let lastToolWasSchedule = false;
+    const timerTaskIds = new Set();
 
     const unquoteStr = (v) => {
         if (typeof v !== 'string') return '';
@@ -429,13 +432,14 @@ export function readTranscriptById(conversationId) {
         const worked = stepCount > 0
             ? `已执行 ${stepCount} 个步骤`
             : (currentAgent.steps.length > 0 ? '任务进度' : (currentAgent.hasThinking ? '已思考' : ''));
-        // Only expose live timer / working state on the latest turn
+        // Only expose live timer / runningTasks / working state on the latest turn
         const activeTimer = isFinalTurn && currentAgent.timer && currentAgent.timer.endAtMs > Date.now()
             ? currentAgent.timer
             : null;
+        const activeTasks = isFinalTurn ? runningTaskIds.size : 0;
         const isWorking = isFinalTurn && currentAgent.lastWasToolCall && !activeTimer;
 
-        if (textHtml || stepCount > 0 || currentAgent.steps.length > 0 || activeTimer || isWorking) {
+        if (textHtml || stepCount > 0 || currentAgent.steps.length > 0 || activeTimer || activeTasks > 0 || isWorking) {
             messages.push({
                 role: 'agent',
                 working: isWorking,
@@ -444,6 +448,7 @@ export function readTranscriptById(conversationId) {
                 steps: currentAgent.steps,
                 focus: isFinalTurn ? currentAgent.focus : '',
                 timer: activeTimer,
+                runningTasks: activeTasks,
                 text: textHtml,
                 changes: null,
                 actions: [],
@@ -478,9 +483,40 @@ export function readTranscriptById(conversationId) {
             continue;
         }
 
-        // System wakeup (e.g. timer fired or background task completed) clears previous waiting timer
-        if (entry.source === 'SYSTEM' && currentAgent) {
-            currentAgent.timer = null;
+        // Track background task launch entries ("Tool is running as a background task with task id: ...")
+        if (entry.type === 'GENERIC' && typeof entry.content === 'string') {
+            const tidMatch = entry.content.match(/Tool is running as a background task with task id:\s*([^\s\r\n]+)/i);
+            if (tidMatch) {
+                const tid = tidMatch[1].trim();
+                if (lastToolWasSchedule) {
+                    timerTaskIds.add(tid);
+                } else {
+                    runningTaskIds.add(tid);
+                }
+            }
+            continue;
+        }
+
+        // System wakeup (timer fired, background task completed, or server restart)
+        if (entry.source === 'SYSTEM') {
+            const sysText = typeof entry.content === 'string' ? entry.content : '';
+            if (/All your subagents and background tasks have been stopped/i.test(sysText)) {
+                runningTaskIds.clear();
+                timerTaskIds.clear();
+            } else {
+                const finMatch = sysText.match(/Task id\s+"([^"]+)"\s+finished/i);
+                if (finMatch) {
+                    runningTaskIds.delete(finMatch[1]);
+                    timerTaskIds.delete(finMatch[1]);
+                }
+                const senderMatch = sysText.match(/sender=([^\s]+)/i);
+                if (senderMatch && timerTaskIds.has(senderMatch[1])) {
+                    timerTaskIds.delete(senderMatch[1]);
+                }
+            }
+            if (currentAgent && !/Background command is still running/i.test(sysText)) {
+                currentAgent.timer = null;
+            }
             continue;
         }
 
@@ -502,6 +538,7 @@ export function readTranscriptById(conversationId) {
 
             const hasTools = Array.isArray(entry.tool_calls) && entry.tool_calls.length > 0;
             currentAgent.lastWasToolCall = hasTools;
+            lastToolWasSchedule = false;
 
             if (hasTools) {
                 for (const tc of entry.tool_calls) {
@@ -524,6 +561,7 @@ export function readTranscriptById(conversationId) {
                         continue;
                     }
                     if (tcName === 'schedule') {
+                        lastToolWasSchedule = true;
                         const durSec = parseInt(unquoteStr(String(tc?.args?.DurationSeconds || '')), 10);
                         const createdMs = Date.parse(entry.created_at || entry.timestamp || '');
                         if (durSec > 0 && Number.isFinite(createdMs)) {
@@ -536,7 +574,14 @@ export function readTranscriptById(conversationId) {
                     }
                     if (tcName === 'manage_task') {
                         const act = unquoteStr(tc?.args?.Action || '').toLowerCase();
-                        if (act === 'kill') currentAgent.timer = null;
+                        const killId = unquoteStr(tc?.args?.TaskId || '');
+                        if (act === 'kill') {
+                            currentAgent.timer = null;
+                            if (killId) {
+                                runningTaskIds.delete(killId);
+                                timerTaskIds.delete(killId);
+                            }
+                        }
                         continue;
                     }
                     const step = summarizeToolCall(tc);

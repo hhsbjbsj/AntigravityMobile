@@ -42,6 +42,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, '..');
 
 // ============================================================================
+// Long-Running Stability Guards — never let transient CDP/WS/network errors kill Node overnight!
+// ============================================================================
+process.on('uncaughtException', (err) => {
+    const msg = err?.stack || err?.message || String(err);
+    console.error(`[${new Date().toISOString()}] ⚠️ uncaughtException (caught, server staying alive):`, msg);
+    if (err?.code === 'EADDRINUSE') {
+        console.error('❌ 端口 5000 被占用，退出以便守护进程清理后重启。');
+        process.exit(1);
+    }
+});
+
+process.on('unhandledRejection', (reason) => {
+    const msg = reason?.stack || reason?.message || String(reason);
+    console.error(`[${new Date().toISOString()}] ⚠️ unhandledRejection (caught, server staying alive):`, msg);
+});
+
+// ============================================================================
 // Live Activity Feed — In-memory event ring buffer + disk session logs
 // ============================================================================
 const MAX_EVENTS = 100;
@@ -3552,7 +3569,11 @@ HelperBridge.helperEvents.on('frame', (buf) => {
         }
         if (isH264Key) ws._needsKeyframe = false;
         ws._lastFrameAt = now;
-        ws.send(buf, { binary: true, compress: false });
+        try {
+            ws.send(buf, { binary: true, compress: false });
+        } catch {
+            clients.delete(ws);
+        }
     }
 });
 HelperBridge.helperEvents.on('hello', ({ geometry, monitors, elevated }) => {
@@ -3580,7 +3601,11 @@ CDP.screenEvents.on('frame', (b64) => {
         if (!ws._screenWatchUntil || ws._screenWatchUntil < now) continue;
         if (ws.bufferedAmount > 96 * 1024) continue;
         ws._lastFrameAt = now;
-        ws.send(tagged);
+        try {
+            ws.send(tagged);
+        } catch {
+            clients.delete(ws);
+        }
     }
 });
 HelperBridge.start();
@@ -3669,6 +3694,15 @@ async function startServer() {
 
     httpServer.keepAliveTimeout = 10000;
     httpServer.headersTimeout = 15000;
+    // Prevent half-open zombie HTTP sockets from piling up across long overnight / 5G / Tailscale runs
+    httpServer.keepAliveTimeout = 30000;
+    httpServer.headersTimeout = 35000;
+    httpServer.requestTimeout = 60000;
+    httpServer.on('error', (err) => {
+        console.error(`[${new Date().toISOString()}] ❌ HTTP server error:`, err?.message || err);
+        if (err?.code === 'EADDRINUSE') process.exit(1);
+    });
+
     httpServer.listen(HTTP_PORT, '0.0.0.0', async () => {
         const conn = buildConnectPayload('auto');
         const lanText = conn.lanIP || '未检测到（请检查 Wi-Fi/网线）';

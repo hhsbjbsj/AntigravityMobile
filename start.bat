@@ -92,9 +92,21 @@ echo ===================================================
 echo.
 
 if exist "%~dp0rust-helper\target\release\desktop-helper.exe" (
-    echo 检测到桌面助手 desktop-helper.exe，正在启动完整双屏控制 + 桥接守护...
+    echo 检测到桌面助手 desktop-helper.exe，正在启动完整双屏控制 + 桥接守护（内置异常自动重启）...
+    :helper_loop
     "%~dp0rust-helper\target\release\desktop-helper.exe"
+    echo.
+    echo [守护] 检测到桌面引擎意外退出，3 秒后自动清理并重启，保障长时间稳定在线...
+    taskkill /F /T /IM desktop-helper.exe >nul 2>&1
+    for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":5000 " ^| findstr LISTENING') do taskkill /F /PID %%a >nul 2>&1
+    timeout /t 3 /nobreak >nul
+    goto :helper_loop
 ) else (
+    :node_loop
     node "%~dp0src\http-server.mjs"
+    echo.
+    echo [守护] 桥接服务意外退出，3 秒后自动重启...
+    timeout /t 3 /nobreak >nul
+    goto :node_loop
 )
 pause

@@ -7,9 +7,30 @@
 //! `pause` (see start-bridge.bat) and we can observe Node's real lifecycle.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::process::Command;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
+
+/// Lightweight localhost health probe against Node's `/api/status` so a frozen/hung
+/// Node event loop is detected and automatically recycled instead of stranding phones!
+async fn probe_bridge_healthy() -> bool {
+    let check = async {
+        let mut s = TcpStream::connect("127.0.0.1:5000").await.ok()?;
+        s.write_all(b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await
+            .ok()?;
+        let mut buf = [0u8; 256];
+        let n = s.read(&mut buf).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        let head = std::str::from_utf8(&buf[..n]).unwrap_or("");
+        if head.contains("200 OK") { Some(()) } else { None }
+    };
+    timeout(Duration::from_secs(5), check).await.ok().flatten().is_some()
+}
 
 /// Locate `scripts/start-bridge.bat` (Windows) or `scripts/start-bridge.sh` (macOS/Linux),
 /// honouring an override env var, else walking up from the executable's directory.
@@ -82,12 +103,43 @@ pub async fn supervise_bridge() {
             }
         };
 
-        match child.wait().await {
-            Ok(status) => log::warn!("Node bridge exited ({status}); relaunching"),
-            Err(e) => log::error!("error waiting on bridge: {e}; relaunching"),
+        let started_at = Instant::now();
+        let mut unhealthy_strikes: u32 = 0;
+
+        loop {
+            tokio::select! {
+                res = child.wait() => {
+                    match res {
+                        Ok(status) => log::warn!("Node bridge exited ({status}); relaunching"),
+                        Err(e) => log::error!("error waiting on bridge: {e}; relaunching"),
+                    }
+                    break;
+                }
+                _ = sleep(Duration::from_secs(30)) => {
+                    // Allow initial 20s startup grace before enforcing health checks
+                    if started_at.elapsed() < Duration::from_secs(20) {
+                        continue;
+                    }
+                    if probe_bridge_healthy().await {
+                        unhealthy_strikes = 0;
+                    } else {
+                        unhealthy_strikes += 1;
+                        log::warn!("Node bridge HTTP :5000 health check failed ({unhealthy_strikes}/3)");
+                        if unhealthy_strikes >= 3 {
+                            log::error!("Node bridge unresponsive for 90s — killing hung process and relaunching!");
+                            let _ = child.kill().await;
+                            let _ = child.wait().await;
+                            break;
+                        }
+                    }
+                }
+            }
         }
 
-        // Bridge stayed up a while -> reset backoff; crash-looping -> back off.
+        // Bridge stayed up >= 30s -> reset backoff to 1s; crash-looping -> back off up to 30s.
+        if started_at.elapsed() >= Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
+        }
         sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }

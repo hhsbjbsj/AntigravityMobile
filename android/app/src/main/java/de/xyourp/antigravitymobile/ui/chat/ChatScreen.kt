@@ -28,11 +28,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -71,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -394,6 +398,7 @@ private fun ChatBody(
         msgs.lastOrNull()?.text,
         msgs.lastOrNull()?.steps,
         msgs.lastOrNull()?.timer,
+        msgs.lastOrNull()?.runningTasks,
         state.chat.prompt,
     ) {
         val total = listState.layoutInfo.totalItemsCount
@@ -541,8 +546,35 @@ private fun AgentMessage(msg: StructuredMessage, hideCot: Boolean, onAction: (St
         }
         if (msg.text.isNotBlank()) RichMessageView(msg.text)
         msg.changes?.let { ChangesRow(it.summary, it.add, it.del) }
+        if (msg.runningTasks > 0) RunningTasksBanner(msg.runningTasks)
         msg.timer?.let { LiveTimerBanner(it) }
         if (msg.actions.isNotEmpty()) ActionBar(msg.actions, onAction)
+    }
+}
+
+@Composable
+private fun RunningTasksBanner(count: Int) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = if (count == 1) "1 个后台任务运行中" else "$count 个后台任务运行中",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -771,18 +803,52 @@ private fun ChangesRow(summary: String, add: String?, del: String?) {
 
 @Composable
 private fun ActionBar(actions: List<ActionButton>, onAction: (String, String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         actions.forEach { a ->
+            val accept = a.kind == "accept"
             val reject = a.kind == "reject"
-            val border = if (reject) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            val bg = when {
+                accept -> MaterialTheme.colorScheme.primary
+                reject -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val fg = when {
+                accept -> MaterialTheme.colorScheme.onPrimary
+                reject -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val border = when {
+                accept -> null
+                reject -> BorderStroke(0.8.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                else -> BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+            }
             Surface(
                 onClick = { onAction(a.xpath, a.label) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (a.kind == "accept") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                contentColor = if (a.kind == "accept") MaterialTheme.colorScheme.onPrimary else border,
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, border),
+                shape = RoundedCornerShape(20.dp),
+                color = bg,
+                contentColor = fg,
+                border = border,
             ) {
-                Text(a.label, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (accept) {
+                        Icon(Icons.Filled.Check, null, modifier = Modifier.size(15.dp))
+                    } else if (reject) {
+                        Icon(Icons.Filled.Close, null, modifier = Modifier.size(15.dp))
+                    }
+                    Text(
+                        a.label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -795,52 +861,244 @@ private fun PromptCard(
     onAnswerOther: (String, String, String?) -> Unit,
     onAnswerSkip: (String) -> Unit,
 ) {
-    var other by remember { mutableStateOf("") }
+    var other by remember(prompt.question) { mutableStateOf("") }
+    var showOtherInput by remember(prompt.question) { mutableStateOf(false) }
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (prompt.question.isNotBlank()) {
-                Text(prompt.question, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Compact header bar: status dot + title + right-aligned subtle Skip button
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "请选择操作",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                prompt.skipXpath?.let { sx ->
+                    Surface(
+                        onClick = { onAnswerSkip(sx) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                    ) {
+                        Text(
+                            "跳过",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
-            prompt.options.forEach { opt ->
+
+            if (prompt.question.isNotBlank()) {
+                Text(
+                    prompt.question,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+
+            // Sleek, compact option pills with crisp A/B/C letter badges
+            prompt.options.forEachIndexed { idx, opt ->
+                val rawLabel = opt.label.trim()
+                val isRecommended = rawLabel.contains("Recommended", ignoreCase = true) || rawLabel.contains("推荐")
+                val cleanedLabel = rawLabel
+                    .replace(Regex("^(\\d+[.)、]\\s*|[A-Za-z][.)、]\\s*)"), "")
+                    .replace(Regex("\\s*\\(Recommended\\)\\s*", RegexOption.IGNORE_CASE), " ")
+                    .trim()
+                    .ifBlank { rawLabel }
+                val badge = if (idx < 26) ('A' + idx).toString() else "${idx + 1}"
+
                 Surface(
                     onClick = { onAnswerOption(opt.xpath, prompt.submitXpath) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (isRecommended) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                    },
+                    border = BorderStroke(
+                        0.6.dp,
+                        if (isRecommended) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(opt.label, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isRecommended) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surface,
+                                ),
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (isRecommended) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            cleanedLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = if (isRecommended) FontWeight.Medium else FontWeight.Normal,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isRecommended) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    "推荐",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
+
+            // Collapsible ultra-compact "Other / Custom reply" row (zero bulky permanent box!)
             prompt.otherXpath?.let { ox ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = other,
-                        onValueChange = { other = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("输入自定义回复…") },
-                        shape = RoundedCornerShape(10.dp),
-                        maxLines = 3,
-                    )
-                    IconButton(
-                        onClick = { if (other.isNotBlank()) { onAnswerOther(ox, other.trim(), prompt.submitXpath); other = "" } },
-                        enabled = other.isNotBlank(),
-                    ) { Icon(Icons.AutoMirrored.Filled.Send, "发送回复", tint = MaterialTheme.colorScheme.primary) }
+                if (!showOtherInput) {
+                    Surface(
+                        onClick = { showOtherInput = true },
+                        shape = RoundedCornerShape(11.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                "其他（点此输入自定义回复）",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (other.isEmpty()) {
+                                    Text(
+                                        "输入自定义回复…",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
+                                BasicTextField(
+                                    value = other,
+                                    onValueChange = { other = it },
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    if (other.isNotBlank()) {
+                                        onAnswerOther(ox, other.trim(), prompt.submitXpath)
+                                        other = ""
+                                        showOtherInput = false
+                                    }
+                                },
+                                enabled = other.isNotBlank(),
+                                shape = CircleShape,
+                                color = if (other.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "发送回复",
+                                        tint = if (other.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            prompt.skipXpath?.let { sx ->
-                Text(
-                    "跳过",
-                    Modifier.clickable { onAnswerSkip(sx) }.padding(vertical = 4.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

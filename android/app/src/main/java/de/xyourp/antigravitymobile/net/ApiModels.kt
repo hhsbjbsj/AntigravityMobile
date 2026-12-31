@@ -270,6 +270,7 @@ data class StructuredMessage(
     val focus: String = "",
     val steps: List<StepPlanItem> = emptyList(),
     val timer: TimerInfo? = null,
+    val runningTasks: Int = 0,
     val activity: List<ActivityStep> = emptyList(),
     val changes: ChangeSummary? = null,
     val actions: List<ActionButton> = emptyList(),

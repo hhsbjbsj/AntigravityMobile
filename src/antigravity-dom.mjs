@@ -207,7 +207,7 @@ function buildSharedHelpers(sel) {
     }
 
     function extractAgent(art) {
-        const out = { role: 'agent', working: false, worked: '', activity: [], text: '', changes: null, actions: [] };
+        const out = { role: 'agent', working: false, worked: '', activity: [], text: '', changes: null, actions: [], runningTasks: 0 };
 
         const buttons = [...art.querySelectorAll('button')];
         const workBtn = buttons.find(b => workedRe.test((b.innerText || '').trim()));
@@ -276,6 +276,12 @@ function buildSharedHelpers(sel) {
             };
         }
 
+        // Running background tasks banner (e.g. "1 task running" / "2 tasks running")
+        const rtMatch = txt.match(/(\\d+)\\s+tasks?\\s+running/i) || txt.match(/(\\d+)\\s*个?(?:后台)?任务(?:正在)?运行/i);
+        if (rtMatch) {
+            out.runningTasks = parseInt(rtMatch[1], 10) || 0;
+        }
+
         // Live action buttons (Run / Accept / Reject)
         buttons.forEach(b => {
             const label = (b.innerText || b.getAttribute('aria-label') || '').trim().slice(0, 40);
@@ -302,7 +308,7 @@ function buildSharedHelpers(sel) {
                 if (ut) messages.push({ role: 'user', text: ut.slice(0, 32000) });
             } else {
                 const ag = extractAgent(a);
-                if (ag.text || ag.worked || ag.activity.length || ag.actions.length || ag.changes) {
+                if (ag.text || ag.worked || ag.activity.length || ag.actions.length || ag.changes || ag.runningTasks > 0) {
                     messages.push(ag);
                 }
             }
