@@ -73,7 +73,10 @@ fun SettingsScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(Unit) { vm.discoverLanHosts() }
+    LaunchedEffect(Unit) {
+        vm.discoverLanHosts()
+        vm.refreshPowerStatus()
+    }
     val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
         vm.connectFromQr(raw, onConnected = onClose)
@@ -535,18 +538,14 @@ private fun PowerControlCard(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            if (autoStartAvailable) {
-                                "开启后每次远程开机自动拉起电脑端服务，不用碰电脑即可再次远程关机与控屏。"
-                            } else {
-                                "连上电脑端后可一键远程开关机自启。"
-                            },
+                            "开启后每次远程开机自动拉起电脑端服务，不用碰电脑即可再次远程关机与控屏。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
                         checked = autoStart,
-                        enabled = !busy && autoStartAvailable,
+                        enabled = !busy,
                         onCheckedChange = onToggleAutoStart,
                     )
                 }

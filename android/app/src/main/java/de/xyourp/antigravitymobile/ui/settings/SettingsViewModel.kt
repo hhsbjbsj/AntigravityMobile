@@ -118,6 +118,14 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                 }
             }
         }
+        // Automatically refresh host power/auto-start/keep-awake state whenever PC reconnects!
+        viewModelScope.launch {
+            repo.socket.connected.collect { isConn ->
+                if (isConn) {
+                    refreshPowerStatus()
+                }
+            }
+        }
     }
 
     fun onHostMac(v: String) {
@@ -137,6 +145,14 @@ class SettingsViewModel(private val repo: AppRepository) : ViewModel() {
                     hostAutoStart = st.autoStart ?: _state.value.hostAutoStart,
                     hostAutoStartAvailable = st.autoStart != null,
                 )
+            }
+            runCatching { repo.api.screenMonitors() }.onSuccess { resp ->
+                if (resp.connected) {
+                    _state.value = _state.value.copy(
+                        hostKeepAwake = resp.keepAwake ?: true,
+                        hostKeepAwakeAvailable = true,
+                    )
+                }
             }
         }
     }
